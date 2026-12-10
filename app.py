@@ -488,8 +488,10 @@ _govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
 _yukleniyor = st.empty()
 _yukleniyor.caption(f"⏳ {sayfa} yükleniyor…")
+SURUM = "10.12 · 13:45"
 with st.sidebar:
     st.markdown("### ⚙️")
+    st.caption(f"Sürüm {SURUM}")
     if st.button("🔄 Verileri şimdi yenile", help="Önbelleği temizler ve her şeyi kaynaklardan yeniden çeker."):
         st.cache_data.clear()
         veri._TTL_DEPO.clear()
