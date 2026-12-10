@@ -68,6 +68,8 @@ def _dene(is_adi: str, fn, deneme: int = 2, bekle: float = 1.5):
         except Exception as e:  # noqa: BLE001
             son_hata = e
             log.warning("%s başarısız (deneme %d): %s", is_adi, i + 1, e)
+            if type(e).__name__ in ("FonBulunamadi", "TickerNotFoundError"):
+                break  # olmayan kod: tekrar denemek boşuna bekletir
             if i + 1 < deneme:
                 time.sleep(bekle)
     raise son_hata

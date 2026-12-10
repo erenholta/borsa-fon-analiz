@@ -32,6 +32,10 @@ class TefasHatasi(Exception):
     pass
 
 
+class FonBulunamadi(TefasHatasi):
+    """Kod TEFAS'ta yok ya da fon kapanmış: tekrar denemenin anlamı yok."""
+
+
 def _istek(uc: str, govde: dict, deneme: int = 3):
     """POST + JSON zarfını aç. 429 (çok hızlı istek) ve boş/HTML cevaplarda bekleyip tekrar dener."""
     veri = json.dumps(govde).encode("utf-8")
@@ -94,7 +98,7 @@ def gecmis(kod: str, donem: str = "1y") -> pd.DataFrame:
             except ValueError:
                 pass
     if not kayit:
-        raise TefasHatasi(f"{kod} için fiyat geçmişi bulunamadı. Fon kodu doğru mu?")
+        raise FonBulunamadi(f"{kod} için TEFAS'ta fiyat bulunamadı. Kod yanlış ya da fon kapanmış olabilir; Fon ara kutusundan seç.")
     df = pd.DataFrame(kayit, columns=["Date", "Close"]).set_index("Date").sort_index()
     return df[~df.index.duplicated(keep="last")]
 
@@ -122,7 +126,7 @@ def bilgi(kod: str) -> dict:
     kod = kod.strip().upper()
     liste = _istek("fonBilgiGetir", {"fonKodu": kod})
     if not liste:
-        raise TefasHatasi(f"{kod} fonu bulunamadı.")
+        raise FonBulunamadi(f"{kod} fonu TEFAS'ta bulunamadı.")
     f = liste[0]
     sonuc = {
         "fund_code": kod, "name": f.get("fonUnvan", ""), "price": _sayi(f.get("sonFiyat")),
@@ -149,8 +153,12 @@ def ara(sorgu: str, adet: int = 30) -> list[dict]:
 
 
 def karsilastir(kodlar: list[str]) -> dict:
-    fonlar = []
+    """Bulunamayan kodlar tüm karşılaştırmayı bozmaz; ayrıca listelenir."""
+    fonlar, bulunamayan = [], []
     for k in kodlar[:10]:
-        fonlar.append(bilgi(k))
+        try:
+            fonlar.append(bilgi(k))
+        except TefasHatasi:
+            bulunamayan.append(k)
         time.sleep(0.3)  # TEFAS hız sınırına takılmamak için
-    return {"funds": fonlar}
+    return {"funds": fonlar, "bulunamayan": bulunamayan}

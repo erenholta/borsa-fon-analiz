@@ -577,12 +577,20 @@ if sayfa == "🔎 Analiz":
 
 # ---------- Fon karşılaştırma ----------
 if sayfa == "📊 Fon Karşılaştır":
-    kod_metni = st.text_input("Karşılaştırılacak fon kodları (virgülle, en fazla 10)", "TTE, AAK, YAF")
+    try:
+        hazir = ", ".join(populer_fonlar()["fund_code"].head(3).tolist())
+    except Exception:
+        hazir = "TTE"
+    kod_metni = st.text_input("Karşılaştırılacak fon kodları (virgülle, en fazla 10)", hazir,
+                              help="Hazır gelenler: son 1 yılın en çok kazandıran 3 fonu. Kodu bilmiyorsan Analiz "
+                                   "sayfasındaki 'Fon ara' kutusundan bulabilirsin.")
     kodlar = tuple(k.strip().upper() for k in kod_metni.split(",") if k.strip())
     if kodlar:
         try:
             with st.spinner("Fonlar karşılaştırılıyor…"):
                 sonuc = fon_karsilastir(kodlar)
+            if sonuc.get("bulunamayan"):
+                st.warning("TEFAS'ta bulunamadı (kod yanlış ya da fon kapanmış): " + ", ".join(sonuc["bulunamayan"]))
             tablo = pd.DataFrame(sonuc.get("funds", []))
             istenen = ["fund_code", "name", "category", "risk_value", "price", "return_1m", "return_3m",
                        "return_6m", "return_ytd", "return_1y", "return_3y", "fund_size", "investor_count"]
