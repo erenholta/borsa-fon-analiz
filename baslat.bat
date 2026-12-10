@@ -12,7 +12,12 @@ if not exist ".venv\Scripts\python.exe" (
   echo Ilk calistirma: bu klasore ozel, izole bir Python ortami kuruluyor...
   python -m venv .venv || (pause & exit /b)
   ".venv\Scripts\python.exe" -m pip install --upgrade pip
+)
+fc /b requirements.txt ".venv\kurulu.txt" >nul 2>nul
+if errorlevel 1 (
+  echo Kutuphaneler kuruluyor / guncelleniyor...
   ".venv\Scripts\python.exe" -m pip install --only-binary=:all: -r requirements.txt || (pause & exit /b)
+  copy /y requirements.txt ".venv\kurulu.txt" >nul
 )
 echo Uygulama sadece bu bilgisayarda aciliyor: http://localhost:8501
 ".venv\Scripts\python.exe" -m streamlit run app.py --logger.level=error

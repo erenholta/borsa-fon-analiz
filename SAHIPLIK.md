@@ -12,7 +12,7 @@ ve bizim kodumuz üzerinde hak iddia etmezler:
 | Kütüphane | Sürüm | Lisans | Ne için |
 |---|---|---|---|
 | streamlit | 1.68.0 | Apache-2.0 | Ekran / arayüz |
-| borsapy | 0.6.0 | Apache-2.0 | BIST, TEFAS, döviz, kripto verisi |
+| borsapy | 0.11.0 | Apache-2.0 | BIST, TEFAS, döviz, kripto verisi |
 | yfinance | 1.8.0 | Apache-2.0 | Yurt dışı veri ve yedek kaynak |
 | plotly | 7.2.0 | MIT | Grafikler |
 | pandas | 3.0.5 | BSD-3 | Tablo hesapları |

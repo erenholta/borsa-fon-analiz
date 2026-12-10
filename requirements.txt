@@ -1,7 +1,7 @@
 # Sürümler sabitlendi: test edilen sürümler dışında hiçbir şey kurulmaz.
 # Hepsi resmî Python paket deposundan (pypi.org) iner. Kontrol: guvenlik_kontrol.bat
 streamlit==1.68.0
-borsapy==0.6.0
+borsapy==0.11.0
 yfinance==1.8.0
 plotly==7.2.0
 pandas==3.0.5

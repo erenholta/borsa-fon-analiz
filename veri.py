@@ -398,3 +398,18 @@ def toplu_gecmis(semboller: list[str], donem: str = "1y") -> dict[str, pd.DataFr
             except Exception as e:
                 log.warning("tarama %s: %s", s, e)
     return sonuc
+
+
+# ---------- arama ----------
+def tum_hisseler() -> pd.DataFrame:
+    """Borsa İstanbul'daki bütün şirketler (kod + ad)."""
+    import borsapy as bp
+
+    df = _dene("BIST şirket listesi", bp.companies)
+    return df[["ticker", "name"]].dropna().drop_duplicates("ticker").sort_values("ticker").reset_index(drop=True)
+
+
+def fon_ara(sorgu: str, adet: int = 30) -> list[dict]:
+    import borsapy as bp
+
+    return _dene("TEFAS fon arama", lambda: bp.search_funds(sorgu, limit=adet))

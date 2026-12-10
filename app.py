@@ -75,23 +75,59 @@ def toplu_gecmis(semboller):
 DIGER = "✏️ Diğer (kendim yazacağım)"
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def tum_hisseler():
+    return veri.tum_hisseler()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fon_ara(sorgu):
+    return veri.fon_ara(sorgu)
+
+
 def sembol_sec(tur: str, kutu, anahtar: str) -> str:
-    """Popüler seçenekler + istenirse elle yazma."""
-    try:
-        if tur == "BIST Hisse":
-            secenekler = populer_hisseler()[0]
-        elif tur == "TEFAS Fon":
-            pf = populer_fonlar()
-            secenekler = [f"{r.fund_code} – {str(r.name)[:45]}" for r in pf.itertuples()]
-        else:
-            secenekler = veri.SECENEK.get(tur, [])
-    except Exception:
-        secenekler = []
-    secenekler = list(secenekler) + [DIGER]
-    secim = kutu.selectbox("Sembol (popülerler)", secenekler, key=anahtar + tur)
+    """Hisse: bütün BIST içinde kod/ad ile arama. Fon: TEFAS'ta ad/kod arama. Diğerleri: liste + elle yazma."""
+    if tur == "BIST Hisse":
+        try:
+            tum = tum_hisseler()
+            pop = set(populer_hisseler()[0])
+            etiket = [("⭐ " if t in pop else "") + f"{t} – {n}" for t, n in zip(tum["ticker"], tum["name"])]
+            etiket = sorted(etiket, key=lambda x: (not x.startswith("⭐"), x.lstrip("⭐ ")))
+        except Exception:
+            etiket = [f"⭐ {t}" for t in populer_hisseler()[0]]
+        etiket.append(DIGER)
+        varsayilan = next((i for i, e in enumerate(etiket) if e.lstrip("⭐ ").startswith("THYAO")), 0)
+        secim = kutu.selectbox("Hisse ara (kod veya şirket adı yaz)", etiket, index=varsayilan,
+                               key=anahtar + tur, help="Kutuya tıklayıp yazmaya başla: ör. 'garanti' ya da 'GARAN'. "
+                                                       "⭐ = BIST 30.")
+        if secim == DIGER:
+            return kutu.text_input("Hisse kodu", "THYAO", key=anahtar + tur + "_yaz")
+        return secim.lstrip("⭐ ").split(" – ")[0]
+
+    if tur == "TEFAS Fon":
+        sorgu = kutu.text_input("Fon ara (ad veya kod)", "", key=anahtar + "fon_ara",
+                                placeholder="ör. teknoloji, altın, AAK…")
+        try:
+            if sorgu.strip():
+                bulunan = fon_ara(sorgu.strip())
+                secenek = [f"{f['fund_code']} – {str(f.get('name', ''))[:50]}" for f in bulunan]
+            else:
+                pf = populer_fonlar()
+                secenek = [f"⭐ {r.fund_code} – {str(r.name)[:50]}" for r in pf.itertuples()]
+        except Exception as e:
+            kutu.caption(f"Fon listesi alınamadı: {e}")
+            secenek = []
+        secenek.append(DIGER)
+        secim = kutu.selectbox("Fon seç", secenek, key=anahtar + tur)
+        if secim == DIGER:
+            return kutu.text_input("Fon kodu", veri.ORNEK[tur], key=anahtar + tur + "_yaz")
+        return secim.lstrip("⭐ ").split(" – ")[0]
+
+    secenekler = list(veri.SECENEK.get(tur, [])) + [DIGER]
+    secim = kutu.selectbox("Sembol", secenekler, key=anahtar + tur)
     if secim == DIGER:
         return kutu.text_input("Sembolü yaz", veri.ORNEK[tur], help=veri.IPUCU[tur], key=anahtar + tur + "_yaz")
-    return secim.split(" – ")[0]
+    return secim
 
 
 @st.cache_data(ttl=YENILEME_SN, show_spinner=False)
