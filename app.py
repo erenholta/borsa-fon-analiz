@@ -213,29 +213,89 @@ def fon_ara(sorgu):
     return veri.fon_ara(sorgu)
 
 
+_TR_KUCUK = str.maketrans({"I": "ı", "İ": "i"})
+_ASCII = str.maketrans("ıiİIşŞğĞüÜöÖçÇâÂîÎûÛ", "iiiissgguuooccaaiiuu")
+
+
+def tr_baslik(metin: str) -> str:
+    """'TÜRKİYE GARANTİ BANKASI A.Ş.' → 'Türkiye Garanti Bankası A.Ş.' (Türkçe I/İ kuralıyla)."""
+    kelimeler = []
+    for k in str(metin).split():
+        if "." in k or (len(k) <= 2 and not k.isalpha()):  # A.Ş., A1 gibi kısaltmalar olduğu gibi
+            kelimeler.append(k)
+            continue
+        if len(k) <= 2:  # VE, İÇ → ve, iç
+            kelimeler.append(k.translate(_TR_KUCUK).lower())
+            continue
+        k = k.translate(_TR_KUCUK).lower()
+        ilk = {"i": "İ", "ı": "I"}.get(k[0], k[0].upper())
+        kelimeler.append(ilk + k[1:])
+    return " ".join(kelimeler)
+
+
+def sade(metin: str) -> str:
+    """Aramada Türkçe harf farkını yok sayar: 'YATIRIM', 'yatırım', 'yatirim' hepsi 'yatirim'."""
+    return str(metin).translate(_TR_KUCUK).lower().replace("\u0307", "").translate(_ASCII)
+
+
+def hisse_bul(yazilan: str, tum: pd.DataFrame, oncelik: set = frozenset()) -> str | None:
+    """Listede tam eşleşme yoksa yazılanı sunucuda Türkçe uyumlu arar; en uygun hisse kodunu döndürür.
+    Birden çok eşleşmede BIST 30 hisseleri öne alınır."""
+    q = sade(yazilan).strip()
+    if not q:
+        return None
+    tum = tum.assign(_o=~tum["ticker"].isin(oncelik)).sort_values(["_o", "ticker"], kind="stable")
+    kod = tum["ticker"].map(sade)
+    ad = tum["name"].map(sade)
+    if (kod == q).any():
+        return tum.loc[kod == q, "ticker"].iloc[0]
+    kelimeler = q.split()
+    maskeler = (kod.str.startswith(q), ad.str.startswith(q), ad.str.contains(q, regex=False),
+                ad.apply(lambda a: all(k in a for k in kelimeler)))
+    for maske in maskeler:  # önce BIST 30'dan eşleşen (ör. 'garanti' → GARAN, Garanti Faktoring değil)
+        if (maske & ~tum["_o"]).any():
+            return tum.loc[maske & ~tum["_o"], "ticker"].iloc[0]
+    for maske in maskeler:
+        if maske.any():
+            return tum.loc[maske, "ticker"].iloc[0]
+    return None
+
+
 def sembol_sec(tur: str, kutu, anahtar: str) -> str:
     """Hisse: bütün BIST içinde kod/ad ile arama. Fon: TEFAS'ta ad/kod arama. Diğerleri: liste + elle yazma."""
     if tur == "BIST Hisse":
+        tum = pd.DataFrame({"ticker": [], "name": []})
+        pop = set()
         try:
             tum = tum_hisseler()
             pop = set(populer_hisseler()[0])
-            etiket = [("⭐ " if t in pop else "") + f"{t} – {n}" for t, n in zip(tum["ticker"], tum["name"])]
+            etiket = [("⭐ " if t in pop else "") + f"{t} – {tr_baslik(n)}" for t, n in zip(tum["ticker"], tum["name"])]
             etiket = sorted(etiket, key=lambda x: (not x.startswith("⭐"), x.lstrip("⭐ ")))
         except Exception:
             etiket = [f"⭐ {t}" for t in populer_hisseler()[0]]
         etiket.append(DIGER)
         varsayilan = next((i for i, e in enumerate(etiket) if e.lstrip("⭐ ").startswith("THYAO")), 0)
         anahtar_ = anahtar + tur
-        if anahtar_ not in st.session_state or st.session_state[anahtar_] not in etiket + [None]:
+        eski_ = st.session_state.get(anahtar_, "")
+        if anahtar_ not in st.session_state or (" – " in str(eski_) and eski_ not in etiket):
             st.session_state[anahtar_] = etiket[varsayilan]
-        # index=None → kutunun içinde ✕ (temizle) düğmesi çıkar; ilk değer yukarıda atanır
+        # index=None → kutunun içinde ✕ (temizle) düğmesi çıkar; ilk değer yukarıda atanır.
+        # accept_new_options: listede çıkmayan bir şey yazılıp Enter'a basılınca sunucuda Türkçe uyumlu aranır.
         secim = kutu.selectbox("Hisse ara (kod veya şirket adı yaz)", etiket, index=None, key=anahtar_,
-                               placeholder="Hisse kodu ya da şirket adı yaz…",
-                               help="Kutudaki ✕ ile temizleyip yazmaya başla: ör. 'garanti' ya da 'GARAN'. ⭐ = BIST 30.")
+                               placeholder="Hisse kodu ya da şirket adı yaz…", accept_new_options=True,
+                               help="Kutudaki ✕ ile temizleyip yaz: ör. 'garanti', 'yatırım' ya da 'GARAN'. "
+                                    "Listede görünmezse yazıp Enter'a bas. ⭐ = BIST 30.")
         if secim is None:
             return ""
         if secim == DIGER:
             return kutu.text_input("Hisse kodu", "THYAO", key=anahtar + tur + "_yaz")
+        if secim not in etiket:  # kullanıcı serbest yazıp Enter'a bastı
+            bulunan = hisse_bul(secim, tum, pop) if len(tum) else None
+            if bulunan:
+                kutu.caption(f"🔎 '{secim}' → **{bulunan}**")
+                return bulunan
+            kutu.warning(f"'{secim}' ile eşleşen hisse bulunamadı; kod olarak denenecek.")
+            return secim.strip().upper()
         return secim.lstrip("⭐ ").split(" – ")[0]
 
     if tur == "TEFAS Fon":
