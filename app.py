@@ -479,8 +479,15 @@ sayfa = st.segmented_control("Sayfa", SAYFALAR, label_visibility="collapsed", ke
 st.session_state["_son_sayfa"] = sayfa
 _bekci_yeri = st.container()  # alarm uyarısı her sayfada en üstte görünsün
 # Her sayfanın içeriği kendi anahtarlı kutusunda: sayfa değişince eski sayfa anında kalkar, yeni sayfa boş zeminde yüklenir.
-_govde = st.container(key=f"govde_{SAYFALAR.index(sayfa)}")
+_no = SAYFALAR.index(sayfa)
+# Sayfa değişince eski sayfanın görüntüsü yeni sayfa hazırlanırken ekranda takılı kalmasın: bu stil çalışmanın
+# en başında gönderilir, böylece eski sayfanın kutusu anında gizlenir.
+st.html(f"<style>div[class*='st-key-govde_']:not(.st-key-govde_{_no}) {{display:none !important;}}</style>")
+# Her sayfanın kutusu ekranda AYRI yerde durur (aynı yeri paylaşınca eski sayfa yenisinin içinde takılı kalıyordu).
+_govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
+_yukleniyor = st.empty()
+_yukleniyor.caption(f"⏳ {sayfa} yükleniyor…")
 with st.sidebar:
     st.markdown("### ⚙️")
     if st.button("🔄 Verileri şimdi yenile", help="Önbelleği temizler ve her şeyi kaynaklardan yeniden çeker."):
@@ -1170,6 +1177,7 @@ if sayfa == "🔔 Alarmlar":
 
     alarm_kontrol()
 
+_yukleniyor.empty()
 _govde.__exit__(None, None, None)
 _isitmayi_baslat()
 st.caption(f"⚡ Sayfa {(_zaman.perf_counter() - _BASLANGIC):.1f} sn'de hazırlandı.")
