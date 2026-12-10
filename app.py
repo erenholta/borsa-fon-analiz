@@ -339,6 +339,28 @@ with sekme_analiz:
                 uyari = veri.tazelik(tur, d)
                 if uyari:
                     st.warning(uyari)
+                with st.expander("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?"):
+                    try:
+                        uzun = analiz.gostergeler(gecmis(tur, sembol, "5y", "1d"))
+                        karne = analiz.sinyal_karnesi(uzun)
+                        if karne.empty:
+                            st.info("Karne için en az ~1 yıllık günlük veri gerekir.")
+                        else:
+                            st.dataframe(karne, width="stretch", hide_index=True)
+                            r = karne[(karne["Sinyal"] == "ALINIR") & (karne["Sonraki"] == "20 iş günü")].iloc[0]
+                            if r["Sinyal günü"] and r["Tutma oranı %"] is not None:
+                                fark = r["Tutma oranı %"] - r["Rastgele günde yükselme %"]
+                                yorum = ("rastgele bir günde almaktan **belirgin şekilde iyi**" if fark >= 5 else
+                                         "rastgele bir günde almaktan **kötü**" if fark <= -5 else
+                                         "rastgele bir günde almaktan **farksız**")
+                                st.markdown(f"Bu varlıkta 'ALINIR' denen günlerden 20 iş günü sonra fiyat "
+                                            f"%{r['Tutma oranı %']:.0f} oranında yükselmiş; bu {yorum} "
+                                            f"(rastgele gün: %{r['Rastgele günde yükselme %']:.0f}).")
+                            st.caption(f"{uzun.index[0]:%d.%m.%Y} – {uzun.index[-1]:%d.%m.%Y} arası günlük veriyle, "
+                                       "işlem masrafı hariç hesaplandı. Geçmiş, geleceğin garantisi değildir. "
+                                       f"📡 Kaynak: {uzun.attrs.get('kaynak', veri.kaynak(tur))}")
+                    except Exception as e:
+                        st.info(f"Karne hesaplanamadı: {e}")
             with sag:
                 if d.attrs.get("not"):
                     st.info(d.attrs["not"])

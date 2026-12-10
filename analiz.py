@@ -183,3 +183,42 @@ def fon_vade_gorunumu(r1a, r3a, r6a, r1y) -> tuple[str, str]:
     kisa = isaret(r1a) + isaret(r3a)
     uzun = isaret(r6a) + isaret(r1y)
     return _etiket(kisa), _etiket(uzun)
+
+
+def puan_serisi(d: pd.DataFrame) -> pd.Series:
+    """sinyal() ile aynı kuralları her gün için hesaplar (geriye dönük test için)."""
+    c = d["Close"]
+    p = pd.Series(0, index=d.index, dtype=float)
+    p += np.where(d["SMA50"].notna(), np.where(c > d["SMA50"], 1, -1), 0)
+    p += np.where(d["SMA200"].notna() & d["SMA50"].notna(), np.where(d["SMA50"] > d["SMA200"], 1, -1), 0)
+    p += np.where(d["RSI"] < 30, 1, 0) - np.where(d["RSI"] > 70, 1, 0)
+    p += np.where(d["MACD"].notna() & d["MACD_Sinyal"].notna(), np.where(d["MACD"] > d["MACD_Sinyal"], 1, -1), 0)
+    p += np.where(c < d["BB_Alt"], 1, 0) - np.where(c > d["BB_Ust"], 1, 0)
+    return p
+
+
+def sinyal_karnesi(d: pd.DataFrame, ufuklar=(5, 20, 60)) -> pd.DataFrame:
+    """Geçmişte ALINIR / ALINMAZ denen günlerden sonra fiyat ne yaptı?
+
+    Her ufuk (iş günü) için: sinyalin tuttuğu günlerin oranı, ortalama getiri ve
+    karşılaştırma için 'rastgele bir günde alsaydın' oranı.
+    """
+    if len(d) < 260:
+        return pd.DataFrame()
+    p = puan_serisi(d).iloc[200:]  # 200 günlük ortalama oluştuktan sonrası
+    c = d["Close"]
+    satir = []
+    for n in ufuklar:
+        ileri = (c.shift(-n) / c - 1).reindex(p.index) * 100
+        gecerli = ileri.notna()
+        taban = float((ileri[gecerli] > 0).mean() * 100) if gecerli.any() else None
+        for ad, maske, tuttu in (("ALINIR", p >= 2, lambda x: x > 0), ("ALINMAZ", p <= -2, lambda x: x < 0)):
+            m = maske & gecerli
+            adet = int(m.sum())
+            satir.append({
+                "Sinyal": ad, "Sonraki": f"{n} iş günü", "Sinyal günü": adet,
+                "Tutma oranı %": round(float(tuttu(ileri[m]).mean() * 100), 1) if adet else None,
+                "Ortalama getiri %": round(float(ileri[m].mean()), 2) if adet else None,
+                "Rastgele günde yükselme %": round(taban, 1) if taban is not None else None,
+            })
+    return pd.DataFrame(satir)
