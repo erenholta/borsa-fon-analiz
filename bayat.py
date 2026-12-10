@@ -51,7 +51,7 @@ def hizli(ttl: float, max_entries: int = 200, en_bayat: float | None = None):
         def _tazele(k, a, kw):
             try:
                 _koy(k, f(*a, **kw))
-            except Exception:  # noqa: BLE001 - eski değer kalır, sonraki istekte yeniden denenir
+            except Exception:  # eski değer kalır, sonraki istekte yeniden denenir
                 pass
             finally:
                 with kilit:

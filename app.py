@@ -95,7 +95,7 @@ def _gecmis_gunluk_endeks(kod):
 
 @hizli(YENILEME_SN)
 def piyasa_ozet(satirlar):
-    """İzleme listesindeki her varlığı AYNI ANDA (paralel) çeker; sırayla beklemez."""
+    """İzleme listesindeki her varlığı paralel çeker."""
     from concurrent.futures import ThreadPoolExecutor
 
     def tek(tur_sembol):
@@ -104,7 +104,7 @@ def piyasa_ozet(satirlar):
             fiyat = veri.son_fiyat(t, sm)
             onceki = veri.onceki_kapanis(t, sm)
             return t, sm, fiyat, (fiyat / onceki - 1) * 100 if onceki else None, None
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return t, sm, None, None, str(e)
 
     with ThreadPoolExecutor(max_workers=8) as havuz:
@@ -113,7 +113,7 @@ def piyasa_ozet(satirlar):
 
 @hizli(300, max_entries=40)
 def gunluk_paket(tur, sembol):
-    """5 yıllık günlük veri + göstergeler + vade görünümü + sinyal karnesi: TEK sefer çekilir, her yerde kullanılır."""
+    """5 yıllık günlük veri + göstergeler + vade görünümü + sinyal karnesi; bir kez çekilip her yerde kullanılır."""
     ham = veri.gecmis(tur, sembol, "5y", "1d")
     g = analiz.gostergeler(ham)
     g.attrs.update(ham.attrs)
@@ -127,7 +127,7 @@ def gun_ici(tur, sembol):
 
 @hizli(300, max_entries=40)
 def bist_ek(sembol):
-    """Temel veriler, analist, KAP ve haberleri AYNI ANDA çeker (eskiden sırayla bekliyordu)."""
+    """Temel veriler, analist, KAP ve haberleri paralel çeker."""
     s = sembol.strip().upper()
     sonuc = veri.paralel({
         "temel": lambda: veri.bist_temel(s),
@@ -172,7 +172,7 @@ def populer_hisse_tablosu(semboller):
 
 
 def on_yukle(tur, sembol, donem_secimi):
-    """Analiz sayfasının ihtiyaç duyacağı her şeyi AYNI ANDA önbelleğe çeker.
+    """Analiz sayfasının ihtiyaç duyacağı her şeyi paralel olarak önbelleğe çeker.
     Sayfa sonra bunları sırayla ister ama hepsi zaten hazırdır: toplam bekleme = en uzun tek istek."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -278,7 +278,7 @@ def hisse_bul(yazilan: str, tum: pd.DataFrame, oncelik: set = frozenset()) -> st
     kelimeler = q.split()
     maskeler = (kod.str.startswith(q), ad.str.startswith(q), ad.str.contains(q, regex=False),
                 ad.apply(lambda a: all(k in a for k in kelimeler)))
-    for maske in maskeler:  # önce BIST 30'dan eşleşen (ör. 'garanti' → GARAN, Garanti Faktoring değil)
+    for maske in maskeler:  # önce BIST 30
         if (maske & ~tum["_o"]).any():
             return tum.loc[maske & ~tum["_o"], "ticker"].iloc[0]
     for maske in maskeler:
@@ -306,7 +306,7 @@ def sembol_sec(tur: str, kutu, anahtar: str) -> str:
         if anahtar_ not in st.session_state or (" – " in str(eski_) and eski_ not in etiket):
             st.session_state[anahtar_] = etiket[varsayilan]
         # index=None → kutunun içinde ✕ (temizle) düğmesi çıkar; ilk değer yukarıda atanır.
-        # accept_new_options: listede çıkmayan bir şey yazılıp Enter'a basılınca sunucuda Türkçe uyumlu aranır.
+        # listede yoksa Enter ile serbest arama
         secim = kutu.selectbox("Hisse ara (kod veya şirket adı yaz)", etiket, index=None, key=anahtar_,
                                placeholder="Hisse kodu ya da şirket adı yaz…", accept_new_options=True,
                                help="Kutudaki ✕ ile temizleyip yaz: ör. 'garanti', 'yatırım' ya da 'GARAN'. "
@@ -401,7 +401,7 @@ def _isit():
                 tum_hisseler):
         try:
             is_()
-        except Exception:  # noqa: BLE001 - ısınma başarısızsa sayfa açılınca normal yolla çekilir
+        except Exception:  # ısınma başarısızsa sayfa açılınca normal yolla çekilir
             pass
 
 
@@ -493,7 +493,7 @@ SAYFALAR = ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaşt
 
 
 def _sayfa_koru():
-    # Seçili düğmeye tekrar basılınca seçim kalkıyordu; önceki sayfada kal.
+    # seçili düğmeye tekrar basılırsa önceki sayfada kal
     if st.session_state.get("sayfa") is None:
         st.session_state["sayfa"] = st.session_state.get("_son_sayfa", "🌍 Piyasa")
 
@@ -509,7 +509,7 @@ _no = SAYFALAR.index(sayfa)
 # Sayfa değişince eski sayfanın görüntüsü yeni sayfa hazırlanırken ekranda takılı kalmasın: bu stil çalışmanın
 # en başında gönderilir, böylece eski sayfanın kutusu anında gizlenir.
 st.html(f"<style>div[class*='st-key-govde_']:not(.st-key-govde_{_no}) {{display:none !important;}}</style>")
-# Her sayfanın kutusu ekranda AYRI yerde durur (aynı yeri paylaşınca eski sayfa yenisinin içinde takılı kalıyordu).
+# her sayfanın ayrı kutusu var, geçişte eski sayfa hemen gizlenir
 _govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
 _yukleniyor = st.empty()
@@ -568,7 +568,7 @@ if sayfa == "⭐ Popüler":
 
 @st.cache_data(ttl=120, show_spinner=False)
 def dogruluk_testi(kontroller):
-    """Her kontrolü AYNI ANDA çalıştırır: bizim değer ↔ bağımsız kaynak."""
+    """Kontrolleri paralel çalıştırır: hesaplanan değer / bağımsız kaynak."""
     TOL = {"BIST Hisse": 1.0, "Döviz / Altın": 0.5, "Kripto (TL)": 1.0, "TEFAS Fon": 0.1}
 
     def fiyat_kontrol(tur, sm):
@@ -679,7 +679,7 @@ def bekci():
         alarmlar = pd.DataFrame()
     for _, r in alarmlar.iterrows():
         anahtar = f"{r['Tür']}|{r['Sembol']}|{r['Koşul']}|{r['Fiyat']}"
-        # Bekçi her sayfa geçişinde de çalışır: fiyatı BEKLEMEZ, eldekini kullanır, yoksa arka planda çeker.
+        # fiyatı beklemeden önbellekteki değeri kullan, yoksa arka planda çek
         f = (_son_fon if r["Tür"] == "TEFAS Fon" else _son_canli).bekletmeden(r["Tür"], r["Sembol"])
         if f is None:
             continue

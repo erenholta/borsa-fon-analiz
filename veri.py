@@ -64,7 +64,7 @@ _ZAMAN_HAVUZU = None
 
 
 def _sureli(fn, sn: float):
-    """fn'i en fazla `sn` saniye bekler. Kaynak takılırsa (ör. TradingView bağlantısı 30 sn asılı kalıyordu)
+    """fn'i en fazla `sn` saniye bekler. Kaynak takılırsa
     TimeoutError verir; program yedek kaynağa geçer, sayfa beklemez."""
     global _ZAMAN_HAVUZU
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
@@ -84,7 +84,7 @@ def _dene(is_adi: str, fn, deneme: int = 2, bekle: float = 1.5, sure: float = 10
     for i in range(deneme):
         try:
             return _sureli(fn, sure)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             son_hata = e
             log.warning("%s başarısız (deneme %d): %s", is_adi, i + 1, e)
             if type(e).__name__ in ("FonBulunamadi", "TickerNotFoundError", "TimeoutError"):
@@ -353,7 +353,7 @@ def haber_guveni(site: str) -> str:
 _eski_google = google_haberler
 
 
-def google_haberler(arama: str, adet: int = 30) -> pd.DataFrame:  # noqa: F811
+def google_haberler(arama: str, adet: int = 30) -> pd.DataFrame:
     df = _dene("Google Haberler", lambda: _eski_google(arama, adet))
     df.insert(2, "Güven", df["Nerede yazıldı"].map(haber_guveni))
     return df
@@ -414,7 +414,7 @@ def toplu_gecmis(semboller: list[str], donem: str = "1y") -> dict[str, pd.DataFr
     except Exception:
         pass
     eksik = [s for s in semboller if s not in sonuc]
-    if eksik:  # toplu çekimde eksik kalanları AYNI ANDA tamamla (sırayla 30 hisse 70 sn sürüyordu)
+    if eksik:  # eksik kalanları tek tek ama paralel çek
         for s, v in paralel({s: (lambda s=s: gecmis("BIST Hisse", s, donem)) for s in eksik}).items():
             if isinstance(v, Exception):
                 log.warning("tarama %s: %s", s, v)
@@ -511,7 +511,7 @@ def paralel(isler: dict, en_fazla: int = 8) -> dict:
     def calistir(fn):
         try:
             return fn()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return e
 
     with ThreadPoolExecutor(max_workers=min(en_fazla, max(1, len(isler)))) as havuz:
@@ -547,7 +547,7 @@ def referans_fiyat(tur: str, sembol: str) -> tuple[float, str]:
 
 
 def tv_gostergeler(sembol: str) -> dict:
-    """TradingView'in KENDİ hesapladığı gösterge değerleri (bizim hesaplarımızı kontrol için)."""
+    """TradingView'in hesapladığı gösterge değerleri (kendi hesaplarımı kontrol için)."""
     import borsapy as bp
 
     t = bp.Ticker(sembol.strip().upper()).ta_signals("1d")

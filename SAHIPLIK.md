@@ -7,7 +7,7 @@ görünür olması (CV için) kullanım izni anlamına gelmez; ayrıntı LICENSE
 gizli, şifrelenmiş ya da derlenmiş (exe) parça yoktur.
 
 Kullanılan hazır kütüphaneler açık kaynaklıdır; ticari ve şahsi kullanıma izin veren lisanslara sahiptir
-ve bizim kodumuz üzerinde hak iddia etmezler:
+ve bu projenin kodu üzerinde hak iddia etmezler:
 
 | Kütüphane | Sürüm | Lisans | Ne için |
 |---|---|---|---|

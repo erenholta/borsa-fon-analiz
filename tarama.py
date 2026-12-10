@@ -59,5 +59,5 @@ def _calis(endeks: str, is_: dict) -> None:
         is_.update(durum="bitti", sonuc=sonuc, bitis=time.time(), asama="Bitti", ilerleme=is_["toplam"])
         n = len(sonuc["kisa"]) + len(sonuc["uzun"])
         bildirim.windows_bildirim("🏆 Fırsat taraması bitti", f"{len(veriler)} hisse tarandı, {n} sonuç bulundu.")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         is_.update(durum="hata", hata=str(e), bitis=time.time(), asama="Hata")
