@@ -59,16 +59,34 @@ _YF_FX = {"USD": "USDTRY=X", "EUR": "EURTRY=X", "GBP": "GBPTRY=X", "CHF": "CHFTR
           "JPY": "JPYTRY=X", "ons-altin": "GC=F", "BRENT": "BZ=F", "gumus": "SI=F"}
 
 
-def _dene(is_adi: str, fn, deneme: int = 2, bekle: float = 1.5):
-    """Geçici ağ hatalarına karşı tekrar dener; her hatayı hata.log'a yazar."""
+_ZAMAN_HAVUZU = None
+
+
+def _sureli(fn, sn: float):
+    """fn'i en fazla `sn` saniye bekler. Kaynak takılırsa (ör. TradingView bağlantısı 30 sn asılı kalıyordu)
+    TimeoutError verir; program yedek kaynağa geçer, sayfa beklemez."""
+    global _ZAMAN_HAVUZU
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
+
+    if _ZAMAN_HAVUZU is None:
+        _ZAMAN_HAVUZU = ThreadPoolExecutor(max_workers=16, thread_name_prefix="kaynak")
+    gorev = _ZAMAN_HAVUZU.submit(fn)
+    try:
+        return gorev.result(timeout=sn)
+    except _TE:
+        raise TimeoutError(f"kaynak {sn:.0f} sn içinde cevap vermedi") from None
+
+
+def _dene(is_adi: str, fn, deneme: int = 2, bekle: float = 1.5, sure: float = 10):
+    """Geçici ağ hatalarına karşı tekrar dener; her hatayı hata.log'a yazar. Her deneme en fazla `sure` sn."""
     son_hata = None
     for i in range(deneme):
         try:
-            return fn()
+            return _sureli(fn, sure)
         except Exception as e:  # noqa: BLE001
             son_hata = e
             log.warning("%s başarısız (deneme %d): %s", is_adi, i + 1, e)
-            if type(e).__name__ in ("FonBulunamadi", "TickerNotFoundError"):
+            if type(e).__name__ in ("FonBulunamadi", "TickerNotFoundError", "TimeoutError"):
                 break  # olmayan kod: tekrar denemek boşuna bekletir
             if i + 1 < deneme:
                 time.sleep(bekle)
@@ -139,15 +157,15 @@ def son_fiyat(tur: str, sembol: str) -> float:
 
         s = sembol.strip()
         if tur == "BIST Hisse":
-            fiyat = float(_dene("anlık BIST", lambda: bp.Ticker(s.upper()).fast_info["last_price"], 1))
+            fiyat = float(_dene("anlık BIST", lambda: bp.Ticker(s.upper()).fast_info["last_price"], 1, sure=5))
         elif tur == "Döviz / Altın":
-            fiyat = float(_dene("anlık döviz", lambda: bp.FX(s if "-" in s else s.upper()).current["last"], 1))
+            fiyat = float(_dene("anlık döviz", lambda: bp.FX(s if "-" in s else s.upper()).current["last"], 1, sure=5))
         elif tur == "Kripto (TL)":
-            fiyat = float(_dene("anlık kripto", lambda: bp.Crypto(s.upper()).current["last"], 1))
+            fiyat = float(_dene("anlık kripto", lambda: bp.Crypto(s.upper()).current["last"], 1, sure=5))
         elif tur == "TEFAS Fon":
             import tefas
 
-            fiyat = float(_dene("anlık fon", lambda: tefas.bilgi(s)["price"], 1))
+            fiyat = float(_dene("anlık fon", lambda: tefas.bilgi(s)["price"], 1, sure=8))
     except Exception:
         fiyat = None
     if fiyat is None or not (fiyat > 0):

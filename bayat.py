@@ -78,6 +78,19 @@ def hizli(ttl: float, max_entries: int = 200, en_bayat: float | None = None):
                     _HAVUZ.submit(_tazele, k, a, kw)
             return copy.deepcopy(kayit[1])
 
+        def bekletmeden(*a, **kw):
+            """Eldeki değeri (eski olsa da) hemen döndürür; yoksa None döner ve arka planda çeker."""
+            k = (a, tuple(sorted(kw.items())))
+            with kilit:
+                kayit = depo.get(k)
+                basla = (kayit is None or time.time() - kayit[0] > ttl) and k not in suruyor
+                if basla:
+                    suruyor.add(k)
+            if basla:
+                _HAVUZ.submit(_tazele, k, a, kw)
+            return copy.deepcopy(kayit[1]) if kayit else None
+
+        sar.bekletmeden = bekletmeden
         sar.clear = depo.clear
         return sar
 

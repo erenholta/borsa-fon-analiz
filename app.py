@@ -137,6 +137,11 @@ def bist_ek(sembol):
     return {k: (v if not isinstance(v, Exception) else str(v) or type(v).__name__) for k, v in sonuc.items()}
 
 
+@hizli(300)
+def kap_haberleri(sembol):
+    return veri.bist_haberler(sembol)
+
+
 @hizli(86400)
 def gelir_tablosu(sembol):
     return veri.bist_gelir_tablosu(sembol)
@@ -179,7 +184,7 @@ def on_yukle(tur, sembol, donem_secimi):
     if tur != "TEFAS Fon":
         isler.append(lambda: gun_ici(tur, sembol))
     if tur == "BIST Hisse":
-        isler.append(lambda: bist_ek(sembol))
+        bist_ek.bekletmeden(sembol)  # temel/analist/KAP/haber arka planda gelir; grafik onları beklemez
     ctx = get_script_run_ctx()
 
     def calistir(fn):
@@ -191,6 +196,15 @@ def on_yukle(tur, sembol, donem_secimi):
 
     with ThreadPoolExecutor(max_workers=len(isler)) as havuz:
         list(havuz.map(calistir, isler))
+
+
+@st.fragment(run_every=2)
+def ek_bekle(sembol):
+    """Temel veri, analist, KAP ve haberler arka planda gelirken sayfanın geri kalanı beklemez; gelince bölüm dolar."""
+    if bist_ek.bekletmeden(sembol) is not None:
+        st.rerun()
+    st.info("⏳ Temel veriler, analist görüşleri, KAP bildirimleri ve haberler yükleniyor… "
+            "Grafik ve analiz hazır; bu bölüm gelince kendiliğinden dolacak.")
 
 
 def kalici_toggle(etiket: str, anahtar: str, **kw) -> bool:
@@ -488,7 +502,7 @@ _govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
 _yukleniyor = st.empty()
 _yukleniyor.caption(f"⏳ {sayfa} yükleniyor…")
-SURUM = "10.12 · 13:50"
+SURUM = "10.12 · 14:05"
 with st.sidebar:
     st.markdown("### ⚙️")
     st.caption(f"Sürüm {SURUM}")
@@ -649,9 +663,9 @@ def bekci():
         alarmlar = pd.DataFrame()
     for _, r in alarmlar.iterrows():
         anahtar = f"{r['Tür']}|{r['Sembol']}|{r['Koşul']}|{r['Fiyat']}"
-        try:
-            f = son_fiyat(r["Tür"], r["Sembol"])
-        except Exception:
+        # Bekçi her sayfa geçişinde de çalışır: fiyatı BEKLEMEZ, eldekini kullanır, yoksa arka planda çeker.
+        f = (_son_fon if r["Tür"] == "TEFAS Fon" else _son_canli).bekletmeden(r["Tür"], r["Sembol"])
+        if f is None:
             continue
         oldu = f > r["Fiyat"] if r["Koşul"] == "üstüne çıkarsa" else f < r["Fiyat"]
         if oldu:
@@ -665,8 +679,7 @@ def bekci():
             durum["alarm"][anahtar] = False  # koşul bozulunca yeniden kurulur
 
     # KAP: portföydeki BIST hisseleri için 5 dakikada bir yeni bildirim kontrolü
-    if _t.time() - st.session_state.get("kap_son", 0) > 300:
-        st.session_state["kap_son"] = _t.time()
+    if True:  # KAP listesi 5 dk önbellekli ve arka planda çekilir; sayfa geçişi beklemez
         try:
             pf_ = pd.read_csv(PORTFOY) if PORTFOY.exists() else pd.DataFrame()
             hisseler = sorted(set(pf_.loc[pf_["Tür"] == "BIST Hisse", "Sembol"].dropna().str.upper())) if len(pf_) else []
@@ -674,7 +687,9 @@ def bekci():
             hisseler = []
         for h in hisseler:
             try:
-                kap = veri.bist_haberler(h)
+                kap = kap_haberleri.bekletmeden(h)
+                if kap is None:
+                    continue
                 kayitlar_ = kap.to_dict("records") if isinstance(kap, pd.DataFrame) else []
             except Exception:
                 continue  # KAP'a ulaşılamazsa bekçi durmaz, bir sonraki turda tekrar dener
@@ -901,84 +916,87 @@ if sayfa == "🔎 Analiz":
 
             if tur == "BIST Hisse":
                 st.subheader("Temel analiz")
-                ek = bist_ek(sembol)
-                try:
-                    tm = ek["temel"]
-                    if isinstance(tm, str):
-                        raise RuntimeError(tm)
-                    cols = st.columns(4)
-                    for i, (ad, deger) in enumerate(tm.items()):
-                        cols[i % 4].metric(ad, sayi(deger, 2) if deger is not None else "—")
-                except Exception as e:
-                    st.info(f"Temel veriler alınamadı: {e}")
-                st.caption(f"📡 Kaynak: {veri.KAYNAK_TEMEL}")
-                if kalici_toggle("Çeyreklik gelir tablosunu göster", "gelir_ac"):
+                ek = bist_ek.bekletmeden(sembol)
+                if ek is None:
+                    ek_bekle(sembol)
+                else:
                     try:
-                        st.dataframe(gelir_tablosu(sembol), width="stretch")
+                        tm = ek["temel"]
+                        if isinstance(tm, str):
+                            raise RuntimeError(tm)
+                        cols = st.columns(4)
+                        for i, (ad, deger) in enumerate(tm.items()):
+                            cols[i % 4].metric(ad, sayi(deger, 2) if deger is not None else "—")
                     except Exception as e:
-                        st.info(f"Gelir tablosu alınamadı: {e}")
-                    st.caption(f"📡 Kaynak: {veri.KAYNAK_GELIR}")
-                with st.expander("Analist görüşleri"):
-                    try:
-                        an = ek["analist"]
-                        if isinstance(an, str):
-                            raise RuntimeError(an)
-                        tv = an.get("tavsiye") or {}
-                        if tv:
-                            a1, a2, a3 = st.columns(3)
-                            a1.metric("Tavsiye", str(tv.get("recommendation", "—")))
-                            a2.metric("Hedef fiyat", sayi(tv.get("target_price")))
-                            a3.metric("Potansiyel %", sayi(tv.get("upside_potential"), 1))
-                        oz = an.get("ozet") or {}
-                        if oz:
-                            st.write("Analist dağılımı: " + ", ".join(
-                                f"{ad} {oz.get(k, 0)}" for k, ad in (("strongBuy", "Güçlü al"), ("buy", "Al"),
-                                                                     ("hold", "Tut"), ("sell", "Sat"), ("strongSell", "Güçlü sat"))))
-                        if not tv and not oz:
-                            st.info("Analist verisi bulunamadı.")
-                    except Exception as e:
-                        st.info(f"Analist verisi alınamadı: {e}")
-                    st.caption(f"📡 Kaynak: {veri.KAYNAK_ANALIST}")
-                with st.expander("KAP bildirimleri"):
-                    try:
-                        kap = ek["kap"]
-                        if isinstance(kap, str):
-                            raise RuntimeError(kap)
-                        st.dataframe(kap, width="stretch", hide_index=True,
-                                     column_config={"URL": st.column_config.LinkColumn("Bağlantı", display_text="KAP'ta aç")})
-                    except Exception as e:
-                        st.info(f"Bildirimler alınamadı: {e}")
-                    st.caption(f"📡 Kaynak: {veri.KAYNAK_KAP}")
+                        st.info(f"Temel veriler alınamadı: {e}")
+                    st.caption(f"📡 Kaynak: {veri.KAYNAK_TEMEL}")
+                    if kalici_toggle("Çeyreklik gelir tablosunu göster", "gelir_ac"):
+                        try:
+                            st.dataframe(gelir_tablosu(sembol), width="stretch")
+                        except Exception as e:
+                            st.info(f"Gelir tablosu alınamadı: {e}")
+                        st.caption(f"📡 Kaynak: {veri.KAYNAK_GELIR}")
+                    with st.expander("Analist görüşleri"):
+                        try:
+                            an = ek["analist"]
+                            if isinstance(an, str):
+                                raise RuntimeError(an)
+                            tv = an.get("tavsiye") or {}
+                            if tv:
+                                a1, a2, a3 = st.columns(3)
+                                a1.metric("Tavsiye", str(tv.get("recommendation", "—")))
+                                a2.metric("Hedef fiyat", sayi(tv.get("target_price")))
+                                a3.metric("Potansiyel %", sayi(tv.get("upside_potential"), 1))
+                            oz = an.get("ozet") or {}
+                            if oz:
+                                st.write("Analist dağılımı: " + ", ".join(
+                                    f"{ad} {oz.get(k, 0)}" for k, ad in (("strongBuy", "Güçlü al"), ("buy", "Al"),
+                                                                         ("hold", "Tut"), ("sell", "Sat"), ("strongSell", "Güçlü sat"))))
+                            if not tv and not oz:
+                                st.info("Analist verisi bulunamadı.")
+                        except Exception as e:
+                            st.info(f"Analist verisi alınamadı: {e}")
+                        st.caption(f"📡 Kaynak: {veri.KAYNAK_ANALIST}")
+                    with st.expander("KAP bildirimleri"):
+                        try:
+                            kap = ek["kap"]
+                            if isinstance(kap, str):
+                                raise RuntimeError(kap)
+                            st.dataframe(kap, width="stretch", hide_index=True,
+                                         column_config={"URL": st.column_config.LinkColumn("Bağlantı", display_text="KAP'ta aç")})
+                        except Exception as e:
+                            st.info(f"Bildirimler alınamadı: {e}")
+                        st.caption(f"📡 Kaynak: {veri.KAYNAK_KAP}")
 
-                st.subheader("💬 Yorumlar ve haberler")
-                st.caption("Biz yorum yazmıyoruz; başkalarının bu hisse hakkında yazdıklarını, nerede ve ne zaman "
-                           "yazıldığıyla birlikte gösteriyoruz.")
-                try:
-                    hb = ek["haber"]
-                    if isinstance(hb, str):
-                        raise RuntimeError(hb)
-                    hb = hb.copy()
-                    if hb.empty:
-                        st.info("Bu hisse için yazı bulunamadı.")
-                    else:
-                        sadece = st.toggle("Sadece resmî ve tanınmış haber kuruluşlarını göster", value=True)
-                        if sadece:
-                            gizlenen = int((hb["Güven"] == "⚠️ Doğrulanmamış site").sum())
-                            hb = hb[hb["Güven"] != "⚠️ Doğrulanmamış site"]
-                            if gizlenen:
-                                st.caption(f"{gizlenen} yazı doğrulanmamış sitelerden geldiği için gizlendi.")
-                        hb["Zaman"] = pd.to_datetime(hb["Zaman"]).dt.strftime("%d.%m.%Y %H:%M")
-                        st.dataframe(hb, width="stretch", hide_index=True,
-                                     column_config={"Bağlantı": st.column_config.LinkColumn("Bağlantı", display_text="Yazıyı aç")})
-                except Exception as e:
-                    st.info(f"Yazılar alınamadı: {e}")
-                st.caption(f"📡 Kaynak: {veri.KAYNAK_HABER}. Güven sütunu: ✅ resmî kurum, 🟢 tanınmış haber "
-                           "kuruluşu, ⚠️ listemizde olmayan site (yanlış demek değildir, kontrol edilmemiştir).")
-                st.markdown("**Yatırımcı yorum sayfaları** (tarayıcıda açılır):")
-                st.markdown("  ·  ".join(f"[{ad}]({url})" for ad, url in veri.yorum_sayfalari(sembol)))
-                st.caption("Investing.com, X ve Ekşi yorumları uygulamanın içine çekilmez: bu sitelerin herkese açık "
-                           "veri servisi yok ve otomatik toplamayı kullanım şartlarıyla yasaklıyorlar. Bu yüzden "
-                           "bağlantıyla kendi sayfalarında açılır.")
+                    st.subheader("💬 Yorumlar ve haberler")
+                    st.caption("Biz yorum yazmıyoruz; başkalarının bu hisse hakkında yazdıklarını, nerede ve ne zaman "
+                               "yazıldığıyla birlikte gösteriyoruz.")
+                    try:
+                        hb = ek["haber"]
+                        if isinstance(hb, str):
+                            raise RuntimeError(hb)
+                        hb = hb.copy()
+                        if hb.empty:
+                            st.info("Bu hisse için yazı bulunamadı.")
+                        else:
+                            sadece = st.toggle("Sadece resmî ve tanınmış haber kuruluşlarını göster", value=True)
+                            if sadece:
+                                gizlenen = int((hb["Güven"] == "⚠️ Doğrulanmamış site").sum())
+                                hb = hb[hb["Güven"] != "⚠️ Doğrulanmamış site"]
+                                if gizlenen:
+                                    st.caption(f"{gizlenen} yazı doğrulanmamış sitelerden geldiği için gizlendi.")
+                            hb["Zaman"] = pd.to_datetime(hb["Zaman"]).dt.strftime("%d.%m.%Y %H:%M")
+                            st.dataframe(hb, width="stretch", hide_index=True,
+                                         column_config={"Bağlantı": st.column_config.LinkColumn("Bağlantı", display_text="Yazıyı aç")})
+                    except Exception as e:
+                        st.info(f"Yazılar alınamadı: {e}")
+                    st.caption(f"📡 Kaynak: {veri.KAYNAK_HABER}. Güven sütunu: ✅ resmî kurum, 🟢 tanınmış haber "
+                               "kuruluşu, ⚠️ listemizde olmayan site (yanlış demek değildir, kontrol edilmemiştir).")
+                    st.markdown("**Yatırımcı yorum sayfaları** (tarayıcıda açılır):")
+                    st.markdown("  ·  ".join(f"[{ad}]({url})" for ad, url in veri.yorum_sayfalari(sembol)))
+                    st.caption("Investing.com, X ve Ekşi yorumları uygulamanın içine çekilmez: bu sitelerin herkese açık "
+                               "veri servisi yok ve otomatik toplamayı kullanım şartlarıyla yasaklıyorlar. Bu yüzden "
+                               "bağlantıyla kendi sayfalarında açılır.")
             if tur == "TEFAS Fon":
                 with st.expander("Fon bilgileri"):
                     try:
@@ -1166,11 +1184,14 @@ if sayfa == "🔔 Alarmlar":
         al.dropna().to_csv(ALARM, index=False)
         st.success("Kaydedildi.")
 
-    @st.fragment(run_every=YENILEME_SN)
+    @st.fragment(run_every=5)
     def alarm_kontrol():
         for _, r in al.dropna().iterrows():
             try:
-                f = son_fiyat(r["Tür"], r["Sembol"])
+                f = (_son_fon if r["Tür"] == "TEFAS Fon" else _son_canli).bekletmeden(r["Tür"], r["Sembol"])
+                if f is None:
+                    st.write(f"⏳ {r['Sembol']}: fiyat alınıyor…")
+                    continue
                 tetik = f > r["Fiyat"] if r["Koşul"] == "üstüne çıkarsa" else f < r["Fiyat"]
                 metin = f"{r['Sembol']}: {sayi(f)} ({r['Koşul']} {sayi(r['Fiyat'])})"
                 (st.error if tetik else st.write)(("🔔 TETİKLENDİ – " if tetik else "⏳ ") + metin)
