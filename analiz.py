@@ -222,3 +222,84 @@ def sinyal_karnesi(d: pd.DataFrame, ufuklar=(5, 20, 60)) -> pd.DataFrame:
                 "Rastgele günde yükselme %": round(taban, 1) if taban is not None else None,
             })
     return pd.DataFrame(satir)
+
+
+UFUK_ADI = {5: "yaklaşık 1 hafta", 10: "yaklaşık 2 hafta", 20: "yaklaşık 1 ay", 60: "yaklaşık 3 ay", 120: "yaklaşık 6 ay"}
+
+
+def en_iyi_tutma_suresi(karne: pd.DataFrame, en_az_gun: int = 20) -> dict | None:
+    """Karneden: ALINIR sinyalinin rastgele güne göre en çok avantaj sağladığı bekleme süresi."""
+    if karne is None or karne.empty:
+        return None
+    k = karne[(karne["Sinyal"] == "ALINIR") & (karne["Sinyal günü"] >= en_az_gun)].copy()
+    if k.empty:
+        return None
+    k["Avantaj"] = k["Tutma oranı %"] - k["Rastgele günde yükselme %"]
+    r = k.sort_values("Avantaj", ascending=False).iloc[0]
+    gun = int(str(r["Sonraki"]).split()[0])
+    return {"gun": gun, "ad": UFUK_ADI.get(gun, f"{gun} iş günü"), "avantaj": float(r["Avantaj"]),
+            "tutma": float(r["Tutma oranı %"]), "ortalama": float(r["Ortalama getiri %"]), "adet": int(r["Sinyal günü"])}
+
+
+def yonlendirme(gunluk: pd.DataFrame, karne: pd.DataFrame | None, gun_ici: pd.DataFrame | None, fon: bool = False) -> dict:
+    """Analizlerin tek yerde özeti: şimdi ne diyor, ne kadar beklemek mantıklı görünüyor.
+
+    Kural tabanlıdır; her satır hangi veriden çıktığını söyler. Tavsiye değildir.
+    """
+    s = sinyal(gunluk)
+    v = vade_gorunumu(gunluk)
+    son = gunluk.iloc[-1]
+    rsi = float(son["RSI"]) if pd.notna(son.get("RSI")) else None
+    satirlar: list[tuple[str, str]] = []
+
+    # 1) Şimdi
+    if s["karar"] == "ALINIR":
+        ana = "🟢 Göstergeler şu an **alım tarafını** destekliyor."
+    elif s["karar"] == "ALINMAZ":
+        ana = "🔴 Göstergeler şu an **alım için uygun değil** diyor; beklemek kurallara daha uygun."
+    else:
+        ana = "🟡 Net bir sinyal yok; kurallara göre **beklemek** ve sinyalin netleşmesini izlemek mantıklı."
+    satirlar.append(("Şimdi", ana))
+
+    # 2) Anlık / gün içi
+    if fon:
+        satirlar.append(("Anlık al-sat", "⚪ Fonlar günde bir fiyatlanır; gün içi al-sat yapılamaz. Fonlar için kısa ve uzun vade satırlarına bak."))
+    elif gun_ici is not None and len(gun_ici) >= 30:
+        g = sinyal(gun_ici)
+        metin = {"ALINIR": "🟢 Gün içi göstergeler yukarı yönlü.",
+                 "ALINMAZ": "🔴 Gün içi göstergeler aşağı yönlü; anlık alım için beklemek kurallara uygun.",
+                 }.get(g["karar"], "🟡 Gün içinde net yön yok.")
+        satirlar.append(("Anlık al-sat (bugün, 5 dk mumlar)", metin + " Gün içi sinyaller çok sık değişir ve ücretsiz BIST verisi ~15 dk gecikmelidir; anlık işlem için tek başına yeterli değildir."))
+    else:
+        satirlar.append(("Anlık al-sat", "⚪ Gün içi veri yok (piyasa kapalı olabilir)."))
+
+    # 3) Kısa vade
+    kisa = {"🟢": "Kısa vadede (gün–hafta) göstergeler olumlu.",
+            "🔴": "Kısa vadede (gün–hafta) göstergeler olumsuz; kısa vadeli alım için beklemek kurallara uygun.",
+            "🟡": "Kısa vadede (gün–hafta) yön belirsiz."}.get(v["kisa"][:1], v["kisa"])
+    satirlar.append(("Kısa vade", f"{v['kisa'][:1]} {kisa}"))
+
+    # 4) Uzun vade
+    uzun = {"🟢": "Uzun vadede (ay–yıl) trend yukarı.",
+            "🔴": "Uzun vadede (ay–yıl) trend aşağı; uzun vadeli pozisyon için trendin dönmesini beklemek kurallara uygun.",
+            "🟡": "Uzun vadede trend karışık."}.get(v["uzun"][:1], v["uzun"])
+    satirlar.append(("Uzun vade", f"{v['uzun'][:1]} {uzun}"))
+
+    # 5) Ne kadar beklemeli (karneden)
+    t = en_iyi_tutma_suresi(karne) if karne is not None else None
+    if t is None:
+        satirlar.append(("Bekleme süresi", "⚪ Geçmiş veri yetersiz; bekleme süresi hesaplanamadı."))
+    elif t["avantaj"] < 3:
+        satirlar.append(("Bekleme süresi", f"⚠️ Bu varlıkta ALINIR sinyali geçmişte hiçbir bekleme süresinde rastgele bir günden belirgin şekilde iyi sonuç vermemiş (en iyisi {t['ad']}, fark {t['avantaj']:+.0f} puan). Bu kurallara bu varlıkta fazla güvenme."))
+    else:
+        satirlar.append(("Bekleme süresi", f"⏳ Geçmişte ALINIR denen günlerden sonra en iyi sonuç **{t['ad']}** beklemede alınmış: %{t['tutma']:.0f} oranında yükselmiş, ortalama {t['ortalama']:+.1f}% ({t['adet']} sinyal günü; rastgele güne göre {t['avantaj']:+.0f} puan)."))
+
+    # 6) Bekle uyarıları
+    uyarilar = []
+    if rsi is not None and rsi > 70:
+        uyarilar.append(f"RSI {rsi:.0f}: aşırı alım bölgesi; yeni giriş için geri çekilme beklemek kurallara uygun.")
+    if rsi is not None and rsi < 30 and v["uzun"].startswith("🔴"):
+        uyarilar.append(f"RSI {rsi:.0f}: aşırı satım, ama uzun vade trend aşağı; tepki yükselişi kısa sürebilir.")
+    if uyarilar:
+        satirlar.append(("Dikkat", "⚠️ " + " ".join(uyarilar)))
+    return {"satirlar": satirlar}

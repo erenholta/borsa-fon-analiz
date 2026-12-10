@@ -432,7 +432,7 @@ if sayfa == "🔎 Analiz":
                 if st.toggle("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?", key="karne_ac"):
                     try:
                         uzun = analiz.gostergeler(gecmis(tur, sembol, "5y", "1d"))
-                        karne = analiz.sinyal_karnesi(uzun)
+                        karne = analiz.sinyal_karnesi(uzun, (5, 10, 20, 60, 120))
                         if karne.empty:
                             st.info("Karne için en az ~1 yıllık günlük veri gerekir.")
                         else:
@@ -551,6 +551,27 @@ if sayfa == "🔎 Analiz":
                     except Exception as e:
                         st.info(f"Fon bilgisi alınamadı: {e}")
                     st.caption(f"📡 Kaynak: {veri.kaynak('TEFAS Fon')}")
+            st.divider()
+            st.subheader("🧭 Özet ve yönlendirme")
+            try:
+                with st.spinner("Özet hazırlanıyor…"):
+                    gunluk5 = analiz.gostergeler(gecmis(tur, sembol, "5y", "1d"))
+                    karne5 = analiz.sinyal_karnesi(gunluk5, (5, 10, 20, 60, 120))
+                    gun_ici = None
+                    if tur != "TEFAS Fon":
+                        try:
+                            gun_ici = analiz.gostergeler(gecmis(tur, sembol, "1d", "5m"))
+                        except Exception:
+                            gun_ici = None
+                    yon = analiz.yonlendirme(gunluk5, karne5, gun_ici, fon=(tur == "TEFAS Fon"))
+                kutu = st.container(border=True)
+                for baslik, metin in yon["satirlar"]:
+                    kutu.markdown(f"**{baslik}:** {metin}")
+                st.caption("Bu bölüm yukarıdaki analizlerin (teknik görünüm, vade görünümü, sinyal karnesi, gün içi veri) "
+                           "kurallarla çıkarılmış özetidir; yatırım tavsiyesi değildir, kâr garantisi vermez, karar senindir. "
+                           f"📡 Kaynak: {gunluk5.attrs.get('kaynak', veri.kaynak(tur))}")
+            except Exception as e:
+                st.info(f"Özet hazırlanamadı: {e}")
         except Exception as e:
             st.error(f"Veri alınamadı: {e}")
 
