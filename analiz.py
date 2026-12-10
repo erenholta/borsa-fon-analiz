@@ -341,3 +341,83 @@ def firsat_taramasi(veriler: dict[str, pd.DataFrame], en_az_sinyal: int = 30, en
             continue
     sirala = lambda x: pd.DataFrame(x).sort_values("Geçmişte tutma %", ascending=False).reset_index(drop=True) if x else pd.DataFrame()
     return {"kisa": sirala(kisa), "uzun": sirala(uzun)}
+
+
+def _analist_satiri(a) -> dict:
+    """veri.bist_analist çıktısını tablo sütunlarına çevirir."""
+    if not isinstance(a, dict):
+        return {"Analist tavsiyesi": None, "Hedef fiyat": None, "Analist potansiyeli %": None, "Analist dağılımı": None}
+    tv = a.get("tavsiye") or {}
+    oz = a.get("ozet") or {}
+    al = (oz.get("strongBuy") or 0) + (oz.get("buy") or 0)
+    tut = oz.get("hold") or 0
+    sat = (oz.get("sell") or 0) + (oz.get("strongSell") or 0)
+    def sayi_(x):
+        try:
+            return round(float(x), 2)
+        except (TypeError, ValueError):
+            return None
+    return {
+        "Analist tavsiyesi": tv.get("recommendation"),
+        "Hedef fiyat": sayi_(tv.get("target_price")),
+        "Analist potansiyeli %": sayi_(tv.get("upside_potential")),
+        "Analist dağılımı": f"AL {al} · TUT {tut} · SAT {sat}" if (al + tut + sat) else None,
+    }
+
+
+def detayli_tarama(veriler: dict[str, pd.DataFrame], analistler: dict, en_az_sinyal: int = 30,
+                   en_az_avantaj: float = 5.0) -> dict:
+    """Her hisse için teknik + vade + sinyal karnesi + analist beklentisi.
+
+    Döner: 'hepsi' (bütün hisseler), 'kisa' ve 'uzun' (şu an ALINIR diyen ve geçmişte rastgele günden
+    en az `en_az_avantaj` puan iyi tutanlar).
+    """
+    hepsi, kisa, uzun = [], [], []
+    for sembol, df in veriler.items():
+        try:
+            d = gostergeler(df)
+            if len(d) < 60:
+                continue
+            s = sinyal(d)
+            v = vade_gorunumu(d)
+            son = d.iloc[-1]
+            temel = {
+                "Hisse": sembol, "Son fiyat": round(float(son["Close"]), 2),
+                "Teknik görünüm": s["karar"], "Kısa vade": v["kisa"], "Uzun vade": v["uzun"],
+                "RSI": round(float(son["RSI"]), 0) if pd.notna(son["RSI"]) else None,
+                "1 Ay %": getiri(d["Close"], 21), "1 Yıl %": getiri(d["Close"], 252),
+                **_analist_satiri(analistler.get(sembol)),
+            }
+            k = sinyal_karnesi(d, (5, 10, 20, 60, 120)) if len(d) >= 300 else pd.DataFrame()
+            for ad, gunler, hedef in (("kısa", (5, 10, 20), kisa), ("uzun", (60, 120), uzun)):
+                temel[f"Geçmişte tutma ({ad}) %"] = None
+                if k.empty:
+                    continue
+                kk = k[(k["Sinyal"] == "ALINIR") & (k["Sinyal günü"] >= en_az_sinyal)].copy()
+                if kk.empty:
+                    continue
+                kk["gun"] = kk["Sonraki"].str.split().str[0].astype(int)
+                kk["Avantaj"] = kk["Tutma oranı %"] - kk["Rastgele günde yükselme %"]
+                parca = kk[kk["gun"].isin(gunler)].sort_values(["Tutma oranı %", "Avantaj"], ascending=False)
+                if parca.empty:
+                    continue
+                r = parca.iloc[0]
+                temel[f"Geçmişte tutma ({ad}) %"] = r["Tutma oranı %"]
+                if s["karar"] == "ALINIR" and r["Avantaj"] >= en_az_avantaj:
+                    hedef.append({**temel, "Geçmişte tutma %": r["Tutma oranı %"],
+                                  "Rastgele gün %": r["Rastgele günde yükselme %"],
+                                  "Ortalama getiri %": r["Ortalama getiri %"],
+                                  "Bekleme": UFUK_ADI.get(int(r["gun"]), r["Sonraki"]),
+                                  "Geçmiş sinyal günü": int(r["Sinyal günü"])})
+            hepsi.append(temel)
+        except Exception:
+            continue
+
+    def tablo(x, anahtar):
+        if not x:
+            return pd.DataFrame()
+        t = pd.DataFrame(x)
+        return t.sort_values(anahtar, ascending=False, na_position="last").reset_index(drop=True)
+
+    return {"hepsi": tablo(hepsi, "Analist potansiyeli %"), "kisa": tablo(kisa, "Geçmişte tutma %"),
+            "uzun": tablo(uzun, "Geçmişte tutma %")}

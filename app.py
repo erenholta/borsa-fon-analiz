@@ -13,8 +13,11 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import time
+
 import analiz
 import bildirim
+import tarama
 import veri
 
 KLASOR = Path(__file__).parent / "kayitlar"
@@ -159,6 +162,13 @@ def populer_hisse_tablosu(semboller):
         except Exception:
             pass
     return pd.DataFrame(satir)
+
+
+def kalici_toggle(etiket: str, anahtar: str, **kw) -> bool:
+    """Sayfa değiştirip dönünce kapanmayan anahtar (Streamlit görünmeyen düğmelerin durumunu unutur)."""
+    deger = st.toggle(etiket, value=st.session_state.get("_k_" + anahtar, False), key=anahtar, **kw)
+    st.session_state["_k_" + anahtar] = deger
+    return deger
 
 
 DIGER = "✏️ Diğer (kendim yazacağım)"
@@ -418,6 +428,9 @@ def bekci():
                     bildirim.windows_bildirim(f"📢 {h} – yeni KAP bildirimi", str(r.get("Title", "")))
             durum["kap"][h] = list(gorulen | {r["URL"] for r in yeni})[-200:]
     bildirim.durum_yaz(durum)
+    for _kod, _is in list(tarama.ISLER.items()):
+        if _is["durum"] == "çalışıyor" and sayfa != "🔎 Analiz":
+            st.caption(f"🏆 Fırsat taraması arka planda sürüyor ({_is['asama']}).")
     if tetikli:
         st.error("🔔 Aktif alarm: " + " · ".join(tetikli))
 
@@ -464,33 +477,81 @@ def firsat_taramasi(endeks):
     return sonuc
 
 
+@st.fragment(run_every=2)
+def tarama_ilerleme(kod):
+    """Tarama sürerken ilerlemeyi gösterir; bitince sayfayı bir kez yeniler."""
+    is_ = tarama.durum(kod) or {}
+    if is_.get("durum") != "çalışıyor":
+        st.rerun()
+    oran = min(is_["ilerleme"] / max(is_["toplam"], 1), 1.0)
+    st.progress(oran, text=f"{is_['asama']} … %{oran * 100:.0f} · {time.time() - is_['baslangic']:.0f} sn")
+    st.caption("Sayfa değiştirebilirsin: tarama arka planda sürer, bitince Windows bildirimi gelir. "
+               "Sadece uygulamayı kapatırsan durur.")
+
+
 @st.fragment
 def firsat_bolumu():
-    """Ayrı parça: tarama sırasında sayfanın geri kalanı beklemez ve soluklaşmaz."""
-    if st.toggle("🏆 Fırsat taraması – şu an ALINIR diyen ve bu sinyalin geçmişte en çok tuttuğu hisseler",
-                 key="firsat_ac"):
-        evren = st.radio("Taranacak hisseler", ["BIST 30 (hızlı)", "BIST 100 (1-2 dk sürebilir)"], horizontal=True)
-        try:
-            with st.spinner("Hisseler taranıyor… (sonuç 1 saat saklanır)"):
-                ft = firsat_taramasi("XU030" if evren.startswith("BIST 30") else "XU100")
-            k1_, k2_ = st.columns(2)
-            for kolon, ad, anahtar in ((k1_, "⚡ Kısa vade (1 hafta – 1 ay)", "kisa"), (k2_, "🌱 Uzun vade (3 – 6 ay)", "uzun")):
-                with kolon:
-                    st.markdown(f"#### {ad}")
-                    tb = ft[anahtar]
-                    if tb.empty:
-                        st.info("Şu an bu şartları sağlayan hisse yok. Bu da bir bilgidir: kurallar şu an güçlü bir fırsat görmüyor.")
-                    else:
-                        st.dataframe(tb.head(10), width="stretch", hide_index=True)
-            st.caption(f"{ft['taranan']} hisse tarandı · {ft['zaman']} · 📡 Kaynak: {veri.kaynak('BIST Hisse').split(' · ')[0]}, "
-                       "son 5 yıl günlük veri.")
-            st.warning("**%99 kâr ihtimali diye bir şey yoktur.** 'Geçmişte tutma %' = bu hissede ALINIR denen günlerden "
-                       "o süre sonra fiyatın yükseldiği günlerin oranı. Sadece rastgele bir günde almaktan en az 5 puan iyi "
-                       "olanlar listelenir; çünkü sürekli yükselen bir hissede rastgele gün de %90 tutabilir. "
-                       "Geçmiş, geleceğin garantisi değildir; işlem masrafı dahil değildir; karar senindir.")
-        except Exception as e:
-            st.error(f"Tarama yapılamadı: {e}")
-        st.divider()
+    """Fırsat taraması: arka planda çalışır, sayfa değişse de durmaz."""
+    if not kalici_toggle("🏆 Fırsat taraması – teknik sinyal + geçmiş başarı + analist beklentisi", "firsat_ac"):
+        return
+    secenek_ = ["BIST 30 (hızlı)", "BIST 100 (2-4 dk sürebilir)"]
+    evren = st.radio("Taranacak hisseler", secenek_, horizontal=True, key="firsat_evren",
+                     index=secenek_.index(st.session_state.get("_k_evren", secenek_[0])))
+    st.session_state["_k_evren"] = evren
+    kod = "XU030" if evren.startswith("BIST 30") else "XU100"
+    is_ = tarama.durum(kod)
+    if is_ is None:
+        tarama.baslat(kod)
+        is_ = tarama.durum(kod)
+    if is_["durum"] == "çalışıyor":
+        tarama_ilerleme(kod)
+        return
+    if is_["durum"] == "hata":
+        st.error(f"Tarama yapılamadı: {is_['hata']}")
+        if st.button("Tekrar dene", key="tarama_tekrar"):
+            tarama.baslat(kod)
+            st.rerun(scope="fragment")
+        return
+
+    sonuc = is_["sonuc"]
+    dakika = (time.time() - is_["bitis"]) / 60
+    u1, u2 = st.columns([4, 1])
+    u1.caption(f"{sonuc['taranan']} hisse tarandı · {dakika:.0f} dk önce · 📡 Kaynak: fiyat – TradingView (5 yıl günlük), "
+               f"analist – İş Yatırım (tavsiye, hedef fiyat) ve hedeffiyat.com.tr (analist sayıları)")
+    if u2.button("🔄 Yeniden tara", key="tarama_yenile"):
+        tarama.baslat(kod)
+        st.rerun(scope="fragment")
+
+    sek_a, sek_k, sek_u = st.tabs(["📈 Analist beklentisi (bütün hisseler)", "⚡ Kısa vade (1 hafta – 1 ay)",
+                                    "🌱 Uzun vade (3 – 6 ay)"])
+    with sek_a:
+        tb = sonuc["hepsi"].copy()
+        if tb.empty:
+            st.info("Sonuç yok.")
+        else:
+            f1, f2, f3 = st.columns([1.4, 1, 1])
+            siralama = f1.selectbox("Sırala", ["Analist potansiyeli %", "Geçmişte tutma (kısa) %",
+                                               "Geçmişte tutma (uzun) %", "1 Yıl %"], key="tarama_sirala")
+            if f2.checkbox("Sadece analistlerin AL dediği", key="tarama_al"):
+                tb = tb[tb["Analist tavsiyesi"].astype(str).str.upper().str.startswith("AL")]
+            if f3.checkbox("Sadece teknik ALINIR", key="tarama_teknik"):
+                tb = tb[tb["Teknik görünüm"] == "ALINIR"]
+            tb = tb.sort_values(siralama, ascending=False, na_position="last")
+            st.dataframe(tb, width="stretch", hide_index=True)
+            st.caption("Analist potansiyeli = analistlerin hedef fiyatının bugünkü fiyata göre uzaklığı. "
+                       "Bu bir **beklentidir**; analist hedefleri sık sık tutmaz ve güncellenir.")
+    for sekme, anahtar in ((sek_k, "kisa"), (sek_u, "uzun")):
+        with sekme:
+            tb = sonuc[anahtar]
+            if tb.empty:
+                st.info("Şu an bu şartları sağlayan hisse yok: kurallar güçlü bir fırsat görmüyor. Bu da bir bilgidir.")
+            else:
+                st.dataframe(tb, width="stretch", hide_index=True)
+                st.caption("Şu an teknik olarak ALINIR diyen ve bu sinyalin geçmişte rastgele bir günden en az 5 puan "
+                           "daha iyi tuttuğu hisseler; geçmişte tutma oranına göre sıralı.")
+    st.warning("**Kesin kâr diye bir şey yoktur** – ne bizim sinyalimiz ne de analist hedefleri garanti verir. "
+               "Bu tablo karar vermene yardım eden bilgileri bir araya getirir; işlem masrafı ve vergi dahil değildir, "
+               "karar senindir.")
 
 
 if sayfa == "🔎 Analiz":
@@ -527,7 +588,7 @@ if sayfa == "🔎 Analiz":
                 uyari = veri.tazelik(tur, d)
                 if uyari:
                     st.warning(uyari)
-                if st.toggle("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?", key="karne_ac"):
+                if kalici_toggle("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?", "karne_ac"):
                     try:
                         uzun = paket["g"]
                         karne = paket["karne"]
@@ -585,7 +646,7 @@ if sayfa == "🔎 Analiz":
                 except Exception as e:
                     st.info(f"Temel veriler alınamadı: {e}")
                 st.caption(f"📡 Kaynak: {veri.KAYNAK_TEMEL}")
-                if st.toggle("Çeyreklik gelir tablosunu göster", key="gelir_ac"):
+                if kalici_toggle("Çeyreklik gelir tablosunu göster", "gelir_ac"):
                     try:
                         st.dataframe(gelir_tablosu(sembol), width="stretch")
                     except Exception as e:
@@ -774,7 +835,7 @@ if sayfa == "💼 Portföy":
                             width="stretch")
 
 # ---------- Alarmlar ----------
-if sayfa == "💼 Portföy" and st.toggle("📋 Portföy karnesi – bu parayı başka yere koysaydım ne olurdu?", key="pkarne"):
+if sayfa == "💼 Portföy" and kalici_toggle("📋 Portföy karnesi – bu parayı başka yere koysaydım ne olurdu?", "pkarne"):
     st.caption("Alış tarihi ve maliyeti girilmiş varlıklar için: aynı parayı aynı gün BIST 100'e, dolara, "
                "gram altına ya da mevduata koysaydın bugün ne ederdi?")
     varsayilan_faiz = veri.politika_faizi() or 40.0
