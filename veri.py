@@ -412,12 +412,13 @@ def toplu_gecmis(semboller: list[str], donem: str = "1y") -> dict[str, pd.DataFr
                 pass
     except Exception:
         pass
-    for s in semboller:  # toplu çekimde eksik kalanları tek tek tamamla
-        if s not in sonuc:
-            try:
-                sonuc[s] = gecmis("BIST Hisse", s, donem)
-            except Exception as e:
-                log.warning("tarama %s: %s", s, e)
+    eksik = [s for s in semboller if s not in sonuc]
+    if eksik:  # toplu çekimde eksik kalanları AYNI ANDA tamamla (sırayla 30 hisse 70 sn sürüyordu)
+        for s, v in paralel({s: (lambda s=s: gecmis("BIST Hisse", s, donem)) for s in eksik}).items():
+            if isinstance(v, Exception):
+                log.warning("tarama %s: %s", s, v)
+            else:
+                sonuc[s] = v
     return sonuc
 
 

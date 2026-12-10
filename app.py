@@ -207,6 +207,17 @@ def ek_bekle(sembol):
             "Grafik ve analiz hazır; bu bölüm gelince kendiliğinden dolacak.")
 
 
+class _Bekliyor(Exception):
+    """Veri arka planda hazırlanıyor; sayfanın geri kalanı normal devam eder."""
+
+
+@st.fragment(run_every=2)
+def populer_bekle(semboller):
+    if populer_hisse_tablosu.bekletmeden(semboller) is not None:
+        st.rerun()
+    st.info(f"⏳ {len(semboller)} hisse taranıyor… Bu sırada başka sayfaya geçebilirsin; liste hazır olunca burada görünecek.")
+
+
 def kalici_toggle(etiket: str, anahtar: str, **kw) -> bool:
     """Sayfa değiştirip dönünce kapanmayan anahtar (Streamlit görünmeyen düğmelerin durumunu unutur)."""
     deger = st.toggle(etiket, value=st.session_state.get("_k_" + anahtar, False), key=anahtar, **kw)
@@ -502,7 +513,7 @@ _govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
 _yukleniyor = st.empty()
 _yukleniyor.caption(f"⏳ {sayfa} yükleniyor…")
-SURUM = "10.12 · 14:05"
+SURUM = "10.12 · 14:10"
 with st.sidebar:
     st.markdown("### ⚙️")
     st.caption(f"Sürüm {SURUM}")
@@ -521,8 +532,10 @@ if sayfa == "⭐ Popüler":
     try:
         if ne == "BIST hisseleri":
             semboller, liste_kaynak = populer_hisseler()
-            with st.spinner(f"{len(semboller)} hisse taranıyor…"):
-                tablo = populer_hisse_tablosu(tuple(semboller)).copy()
+            tablo = populer_hisse_tablosu.bekletmeden(tuple(semboller))
+            if tablo is None:  # ilk açılışta arka planda hazırlanır; sayfa donmaz
+                populer_bekle(tuple(semboller))
+                raise _Bekliyor
             kaynak_metni = f"Liste: {liste_kaynak} · Fiyat: {veri.kaynak('BIST Hisse').split(' · ')[0]}"
         else:
             pf = populer_fonlar()
@@ -547,6 +560,8 @@ if sayfa == "⭐ Popüler":
         else:
             st.info("Liste boş geldi.")
         st.caption(f"📡 Kaynak: {kaynak_metni} · Görünümler bu uygulamada hesaplanır.")
+    except _Bekliyor:
+        pass
     except Exception as e:
         st.error(f"Popüler liste alınamadı: {e}")
 
