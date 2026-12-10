@@ -16,6 +16,7 @@ from plotly.subplots import make_subplots
 import time
 
 import analiz
+from bayat import hizli, temizle as bayat_temizle
 import bildirim
 import tarama
 import veri
@@ -48,17 +49,17 @@ header[data-testid="stHeader"] {background: transparent; height: 0;}
 YENILEME_SN = 30  # fiyatlar 30 saniyede bir tazelenir; fonlar günde bir fiyatlandığı için saatte bir
 
 
-@st.cache_data(ttl=YENILEME_SN, max_entries=100, show_spinner=False)
+@hizli(YENILEME_SN, max_entries=100)
 def _gecmis_canli(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
 
-@st.cache_data(ttl=3600, max_entries=100, show_spinner=False)
+@hizli(3600, max_entries=100)
 def _gecmis_fon(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
 
-@st.cache_data(ttl=300, max_entries=100, show_spinner=False)
+@hizli(300, max_entries=100)
 def _gecmis_gunluk(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
@@ -71,27 +72,27 @@ def gecmis(tur, sembol, donem, aralik="1d"):
     return _gecmis_canli(tur, sembol, donem, aralik)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def populer_hisseler():
     return veri.populer_hisseler()
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def populer_fonlar():
     return veri.populer_fonlar()
 
 
-@st.cache_data(ttl=300, max_entries=5, show_spinner=False)
+@hizli(300, max_entries=5)
 def toplu_gecmis(semboller):
     return veri.toplu_gecmis(list(semboller))
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def _gecmis_gunluk_endeks(kod):
     return veri.endeks_gecmis(kod, "5y")
 
 
-@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+@hizli(YENILEME_SN)
 def piyasa_ozet(satirlar):
     """İzleme listesindeki her varlığı AYNI ANDA (paralel) çeker; sırayla beklemez."""
     from concurrent.futures import ThreadPoolExecutor
@@ -109,7 +110,7 @@ def piyasa_ozet(satirlar):
         return list(havuz.map(tek, satirlar))
 
 
-@st.cache_data(ttl=300, max_entries=40, show_spinner=False)
+@hizli(300, max_entries=40)
 def gunluk_paket(tur, sembol):
     """5 yıllık günlük veri + göstergeler + vade görünümü + sinyal karnesi: TEK sefer çekilir, her yerde kullanılır."""
     ham = veri.gecmis(tur, sembol, "5y", "1d")
@@ -118,12 +119,12 @@ def gunluk_paket(tur, sembol):
     return {"g": g, "vade": analiz.vade_gorunumu(g), "karne": analiz.sinyal_karnesi(g, (5, 10, 20, 60, 120))}
 
 
-@st.cache_data(ttl=YENILEME_SN, max_entries=40, show_spinner=False)
+@hizli(YENILEME_SN, max_entries=40)
 def gun_ici(tur, sembol):
     return analiz.gostergeler(veri.gecmis(tur, sembol, "1d", "5m"))
 
 
-@st.cache_data(ttl=300, max_entries=40, show_spinner=False)
+@hizli(300, max_entries=40)
 def bist_ek(sembol):
     """Temel veriler, analist, KAP ve haberleri AYNI ANDA çeker (eskiden sırayla bekliyordu)."""
     s = sembol.strip().upper()
@@ -136,19 +137,19 @@ def bist_ek(sembol):
     return {k: (v if not isinstance(v, Exception) else str(v) or type(v).__name__) for k, v in sonuc.items()}
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@hizli(86400)
 def gelir_tablosu(sembol):
     return veri.bist_gelir_tablosu(sembol)
 
 
-@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+@hizli(YENILEME_SN)
 def fiyatlar(ciftler):
     """Birden çok varlığın güncel fiyatını aynı anda çeker."""
     sonuc = veri.paralel({c: (lambda c=c: veri.son_fiyat(*c)) for c in ciftler})
     return {c: (None if isinstance(v, Exception) else v) for c, v in sonuc.items()}
 
 
-@st.cache_data(ttl=300, max_entries=5, show_spinner=False)
+@hizli(300, max_entries=5)
 def populer_hisse_tablosu(semboller):
     veriler = veri.toplu_gecmis(list(semboller))
     satir = []
@@ -202,12 +203,12 @@ def kalici_toggle(etiket: str, anahtar: str, **kw) -> bool:
 DIGER = "✏️ Diğer (kendim yazacağım)"
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@hizli(86400)
 def tum_hisseler():
     return veri.tum_hisseler()
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def fon_ara(sorgu):
     return veri.fon_ara(sorgu)
 
@@ -273,12 +274,12 @@ def sembol_sec(tur: str, kutu, anahtar: str) -> str:
     return secim
 
 
-@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+@hizli(YENILEME_SN)
 def _son_canli(tur, sembol):
     return veri.son_fiyat(tur, sembol)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def _son_fon(tur, sembol):
     return veri.son_fiyat(tur, sembol)
 
@@ -287,24 +288,42 @@ def son_fiyat(tur, sembol):
     return (_son_fon if tur == "TEFAS Fon" else _son_canli)(tur, sembol)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def bist_temel(sembol):
     return veri.bist_temel(sembol)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def analist(sembol):
     return veri.bist_analist(sembol)
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@hizli(600)
 def haberler(arama):
     return veri.google_haberler(arama)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@hizli(3600)
 def fon_karsilastir(kodlar):
     return veri.fon_karsilastir(list(kodlar))
+
+
+def _isit():
+    """Uygulama açılınca diğer sayfaların verisini arka planda hazırlar; ilk ziyaret de beklemesiz olur."""
+    for is_ in (lambda: populer_hisse_tablosu(tuple(populer_hisseler()[0])),
+                lambda: fon_karsilastir(tuple(populer_fonlar()["fund_code"].head(3).tolist())),
+                tum_hisseler):
+        try:
+            is_()
+        except Exception:  # noqa: BLE001 - ısınma başarısızsa sayfa açılınca normal yolla çekilir
+            pass
+
+
+@st.cache_resource(show_spinner=False)
+def _isitmayi_baslat():
+    import threading
+    threading.Thread(target=_isit, daemon=True, name="isit").start()
+    return True
 
 
 def tablo_oku(yol: Path, sutunlar: list[str], ornek: list[list] | None = None) -> pd.DataFrame:
@@ -407,6 +426,7 @@ with st.sidebar:
     if st.button("🔄 Verileri şimdi yenile", help="Önbelleği temizler ve her şeyi kaynaklardan yeniden çeker."):
         st.cache_data.clear()
         veri._TTL_DEPO.clear()
+        bayat_temizle()
         st.rerun()
 
 if sayfa == "⭐ Popüler":
@@ -1091,4 +1111,5 @@ if sayfa == "🔔 Alarmlar":
     alarm_kontrol()
 
 _govde.__exit__(None, None, None)
+_isitmayi_baslat()
 st.caption(f"⚡ Sayfa {(_zaman.perf_counter() - _BASLANGIC):.1f} sn'de hazırlandı.")
