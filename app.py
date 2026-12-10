@@ -488,7 +488,7 @@ _govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
 _yukleniyor = st.empty()
 _yukleniyor.caption(f"⏳ {sayfa} yükleniyor…")
-SURUM = "10.12 · 13:45"
+SURUM = "10.12 · 13:50"
 with st.sidebar:
     st.markdown("### ⚙️")
     st.caption(f"Sürüm {SURUM}")
@@ -1182,4 +1182,7 @@ if sayfa == "🔔 Alarmlar":
 _yukleniyor.empty()
 _govde.__exit__(None, None, None)
 _isitmayi_baslat()
-st.caption(f"⚡ Sayfa {(_zaman.perf_counter() - _BASLANGIC):.1f} sn'de hazırlandı.")
+_toplam = _zaman.perf_counter() - _BASLANGIC
+from bayat import hiz_kaydi
+hiz_kaydi(f"SAYFA   {_toplam:5.1f} sn  {sayfa}")
+st.caption(f"⚡ Sayfa {_toplam:.1f} sn'de hazırlandı.")

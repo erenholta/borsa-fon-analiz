@@ -12,6 +12,23 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import logging
+from pathlib import Path
+
+_hiz = logging.getLogger("hiz")
+if not _hiz.handlers:
+    (Path(__file__).parent / "kayitlar").mkdir(exist_ok=True)
+    _h = logging.FileHandler(Path(__file__).parent / "kayitlar" / "hiz.log", encoding="utf-8")
+    _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    _hiz.addHandler(_h)
+    _hiz.setLevel(logging.INFO)
+    _hiz.propagate = False
+
+
+def hiz_kaydi(metin: str):
+    _hiz.info(metin)
+
+
 _HAVUZ = ThreadPoolExecutor(max_workers=6, thread_name_prefix="tazele")
 _KAYIT: dict[str, tuple] = {}  # app.py her etkileşimde yeniden çalışır; depo fonksiyon adına bağlı kalır
 
@@ -46,7 +63,11 @@ def hizli(ttl: float, max_entries: int = 200, en_bayat: float | None = None):
                 kayit = depo.get(k)
             yas = time.time() - kayit[0] if kayit else None
             if kayit is None or yas > en_bayat:
+                t0 = time.perf_counter()
                 v = f(*a, **kw)
+                sure = time.perf_counter() - t0
+                if sure > 0.3:
+                    _hiz.info(f"BEKLEDİ {sure:5.1f} sn  {f.__name__}{a}")
                 _koy(k, v)
                 return copy.deepcopy(v)
             if yas > ttl:
