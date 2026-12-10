@@ -196,9 +196,15 @@ def sembol_sec(tur: str, kutu, anahtar: str) -> str:
             etiket = [f"⭐ {t}" for t in populer_hisseler()[0]]
         etiket.append(DIGER)
         varsayilan = next((i for i, e in enumerate(etiket) if e.lstrip("⭐ ").startswith("THYAO")), 0)
-        secim = kutu.selectbox("Hisse ara (kod veya şirket adı yaz)", etiket, index=varsayilan,
-                               key=anahtar + tur, help="Kutuya tıklayıp yazmaya başla: ör. 'garanti' ya da 'GARAN'. "
-                                                       "⭐ = BIST 30.")
+        anahtar_ = anahtar + tur
+        if anahtar_ not in st.session_state or st.session_state[anahtar_] not in etiket + [None]:
+            st.session_state[anahtar_] = etiket[varsayilan]
+        # index=None → kutunun içinde ✕ (temizle) düğmesi çıkar; ilk değer yukarıda atanır
+        secim = kutu.selectbox("Hisse ara (kod veya şirket adı yaz)", etiket, index=None, key=anahtar_,
+                               placeholder="Hisse kodu ya da şirket adı yaz…",
+                               help="Kutudaki ✕ ile temizleyip yazmaya başla: ör. 'garanti' ya da 'GARAN'. ⭐ = BIST 30.")
+        if secim is None:
+            return ""
         if secim == DIGER:
             return kutu.text_input("Hisse kodu", "THYAO", key=anahtar + tur + "_yaz")
         return secim.lstrip("⭐ ").split(" – ")[0]
@@ -217,13 +223,23 @@ def sembol_sec(tur: str, kutu, anahtar: str) -> str:
             kutu.caption(f"Fon listesi alınamadı: {e}")
             secenek = []
         secenek.append(DIGER)
-        secim = kutu.selectbox("Fon seç", secenek, key=anahtar + tur)
+        anahtar_ = anahtar + tur
+        if anahtar_ not in st.session_state or st.session_state[anahtar_] not in secenek + [None]:
+            st.session_state[anahtar_] = secenek[0]
+        secim = kutu.selectbox("Fon seç", secenek, index=None, key=anahtar_, placeholder="Fon seç…")
+        if secim is None:
+            return ""
         if secim == DIGER:
             return kutu.text_input("Fon kodu", veri.ORNEK[tur], key=anahtar + tur + "_yaz")
         return secim.lstrip("⭐ ").split(" – ")[0]
 
     secenekler = list(veri.SECENEK.get(tur, [])) + [DIGER]
-    secim = kutu.selectbox("Sembol", secenekler, key=anahtar + tur)
+    anahtar_ = anahtar + tur
+    if anahtar_ not in st.session_state or st.session_state[anahtar_] not in secenekler + [None]:
+        st.session_state[anahtar_] = secenekler[0]
+    secim = kutu.selectbox("Sembol", secenekler, index=None, key=anahtar_, placeholder="Sembol seç…")
+    if secim is None:
+        return ""
     if secim == DIGER:
         return kutu.text_input("Sembolü yaz", veri.ORNEK[tur], help=veri.IPUCU[tur], key=anahtar + tur + "_yaz")
     return secim
@@ -663,6 +679,8 @@ if sayfa == "🔎 Analiz":
     tur = k1.selectbox("Piyasa", veri.TURLER)
     sembol = sembol_sec(tur, k2, "analiz")
     donem_ad = k3.selectbox("Dönem", list(DONEM_SECENEK), index=6)
+    if not sembol:
+        st.info("🔎 Yukarıdaki kutuya bir hisse kodu ya da şirket adı yazıp seç.")
     if sembol:
         try:
             with st.spinner("Veri çekiliyor…"):
