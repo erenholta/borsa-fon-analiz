@@ -37,6 +37,16 @@ class FonBulunamadi(TefasHatasi):
     """Kod TEFAS'ta yok ya da fon kapanmış: tekrar denemenin anlamı yok."""
 
 
+def _baglamlar():
+    yield ssl.create_default_context()
+    try:
+        import certifi
+
+        yield ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        pass
+
+
 def _istek(uc: str, govde: dict, deneme: int = 3):
     """POST + JSON zarfını aç. 429 (çok hızlı istek) ve boş/HTML cevaplarda bekleyip tekrar dener."""
     veri = json.dumps(govde).encode("utf-8")
@@ -44,8 +54,7 @@ def _istek(uc: str, govde: dict, deneme: int = 3):
     for i in range(deneme):
         if i:
             time.sleep(1.0 * i)
-        for dogrula in (True, False):  # TEFAS sertifika zinciri bazen eksik; önce doğrulamalı dener
-            baglam = ssl.create_default_context() if dogrula else ssl._create_unverified_context()
+        for baglam in _baglamlar():  # sertifika her zaman doğrulanır; önce Windows deposu, sonra certifi
             try:
                 istek = urllib.request.Request(ADRES + uc, data=veri, headers=_BASLIK, method="POST")
                 with urllib.request.urlopen(istek, timeout=20, context=baglam) as y:

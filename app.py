@@ -46,6 +46,35 @@ header[data-testid="stHeader"] {background: transparent; height: 0;}
 </style>""", unsafe_allow_html=True)
 
 
+# ---------- telefon erişimi: ağa açıkken kod sorulur ----------
+@st.cache_resource
+def _giris_sayaci():
+    return {"hata": 0, "kilit": 0.0}
+
+
+_ERISIM_KODU = __import__("os").environ.get("BA_ERISIM_KODU", "")
+if _ERISIM_KODU and not st.session_state.get("_girdi"):
+    import hmac
+
+    _sayac = _giris_sayaci()
+    st.title("🔒 Borsa & Fon Analiz")
+    if __import__("time").time() < _sayac["kilit"]:
+        st.error("Çok fazla hatalı deneme. 5 dakika sonra tekrar dene.")
+        st.stop()
+    _girilen = st.text_input("Erişim kodu (bilgisayardaki pencerede yazıyor)", type="password")
+    if _girilen:
+        if hmac.compare_digest(_girilen.strip().encode(), _ERISIM_KODU.encode()):
+            _sayac["hata"] = 0
+            st.session_state["_girdi"] = True
+            st.rerun()
+        _sayac["hata"] += 1
+        if _sayac["hata"] >= 5:
+            _sayac["hata"] = 0
+            _sayac["kilit"] = __import__("time").time() + 300
+        st.error("Kod yanlış.")
+    st.stop()
+
+
 # ---------- önbellekli veri ----------
 YENILEME_SN = 30  # fiyatlar 30 saniyede bir tazelenir; fonlar günde bir fiyatlandığı için saatte bir
 
@@ -514,7 +543,7 @@ _govde = [st.container(key=f"govde_{i}") for i in range(len(SAYFALAR))][_no]
 _govde.__enter__()
 _yukleniyor = st.empty()
 _yukleniyor.caption(f"⏳ {sayfa} yükleniyor…")
-SURUM = "10.12 · 14:10"
+SURUM = "10.12 · 14:20"
 with st.sidebar:
     st.markdown("### ⚙️")
     st.caption(f"Sürüm {SURUM}")

@@ -216,10 +216,19 @@ def bist_gelir_tablosu(sembol: str) -> pd.DataFrame:
     return bp.Ticker(sembol.strip().upper()).quarterly_income_stmt
 
 
+def guvenli_url(url) -> str:
+    """Sadece http/https bağlantılarına izin verir (javascript: vb. tıklanabilir bağlantı olamaz)."""
+    u = str(url or "").strip()
+    return u if u.lower().startswith(("https://", "http://")) else ""
+
+
 def bist_haberler(sembol: str):
     import borsapy as bp
 
-    return bp.Ticker(sembol.strip().upper()).news
+    df = bp.Ticker(sembol.strip().upper()).news
+    if isinstance(df, pd.DataFrame) and "URL" in df.columns:
+        df = df.assign(URL=df["URL"].map(guvenli_url))
+    return df
 
 
 def fon_bilgi(kod: str) -> dict:
@@ -292,7 +301,10 @@ def google_haberler(arama: str, adet: int = 25) -> pd.DataFrame:
            + "&hl=tr&gl=TR&ceid=TR:tr")
     istek = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(istek, timeout=15) as yanit:
-        kok = ET.fromstring(yanit.read())
+        ham = yanit.read(5_000_000)
+        if b"<!DOCTYPE" in ham.upper() or b"<!ENTITY" in ham.upper():
+            raise ValueError("Haber akışı beklenmeyen XML yapısı içeriyor; güvenlik için okunmadı.")
+        kok = ET.fromstring(ham)
     satirlar = []
     for item in kok.iter("item"):
         kaynak_el = item.find("source")
@@ -306,7 +318,7 @@ def google_haberler(arama: str, adet: int = 25) -> pd.DataFrame:
         except Exception:
             zaman = None
         satirlar.append({"Zaman": zaman, "Nerede yazıldı": site, "Başlık": baslik,
-                         "Bağlantı": item.findtext("link", "")})
+                         "Bağlantı": guvenli_url(item.findtext("link", ""))})
         if len(satirlar) >= adet:
             break
     df = pd.DataFrame(satirlar, columns=["Zaman", "Nerede yazıldı", "Başlık", "Bağlantı"])
@@ -558,26 +570,42 @@ def tv_gostergeler(sembol: str) -> dict:
 
 # ---------- disk önbelleği: yavaş değişen listeler uygulama kapanıp açılınca da hazır olsun ----------
 def _disk_onbellek(saniye: int):
+    """Sonucu JSON olarak diske yazar (pickle kullanılmaz: dosyadan kod çalıştırılamaz)."""
     import functools
     import hashlib
-    import pickle
+    import io
+    import json
 
     klasor = Path(__file__).parent / "kayitlar" / "onbellek"
+
+    def yaz(deger):
+        if isinstance(deger, pd.DataFrame):
+            return {"tur": "df", "v": deger.to_json(orient="split", force_ascii=False)}
+        if isinstance(deger, tuple):
+            return {"tur": "tuple", "v": [yaz(x) for x in deger]}
+        return {"tur": "json", "v": deger}
+
+    def oku(k):
+        if k["tur"] == "df":
+            return pd.read_json(io.StringIO(k["v"]), orient="split")
+        if k["tur"] == "tuple":
+            return tuple(oku(x) for x in k["v"])
+        return k["v"]
 
     def sar(fn):
         @functools.wraps(fn)
         def ic(*a):
-            ad = hashlib.sha1(repr((fn.__name__, a)).encode()).hexdigest()[:16]
-            yol = klasor / f"{fn.__name__}_{ad}.pkl"
+            ad = hashlib.sha256(repr((fn.__name__, a)).encode()).hexdigest()[:16]
+            yol = klasor / f"{fn.__name__}_{ad}.json"
             try:
                 if yol.exists() and time.time() - yol.stat().st_mtime < saniye:
-                    return pickle.loads(yol.read_bytes())
+                    return oku(json.loads(yol.read_text(encoding="utf-8")))
             except Exception:
                 pass
             deger = fn(*a)
             try:
                 klasor.mkdir(parents=True, exist_ok=True)
-                yol.write_bytes(pickle.dumps(deger))
+                yol.write_text(json.dumps(yaz(deger), ensure_ascii=False), encoding="utf-8")
             except Exception:
                 pass
             return deger

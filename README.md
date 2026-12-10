@@ -33,7 +33,9 @@ analiz.py    → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanl
 - **Güvenilirlik:** her istek tekrar denenir; ana kaynak düşerse yedek kaynağa geçilir ve ekranda belirtilir;
   eski/bozuk veri uyarı verir; hatalar `kayitlar/hata.log`'a yazılır.
 - **Güvenlik:** sabit sürümlü bağımlılıklar, izole sanal ortam, varsayılan olarak yalnız yerel erişim,
-  kullanım istatistiği kapalı, `guvenlik_kontrol.bat` ile pip-audit + Windows Defender taraması.
+  kullanım istatistiği kapalı, telefon modunda her açılışta değişen erişim kodu (5 hatalı denemede 5 dk kilit),
+  sertifikası doğrulanmayan bağlantı kurulmaz, dış kaynaklı bağlantılar yalnızca http/https,
+  disk önbelleği JSON (pickle yok), `guvenlik_kontrol.bat` ile pip-audit + Windows Defender taraması.
 
 **Teknolojiler:** Python · pandas · NumPy · Plotly · borsapy · yfinance · Streamlit
 

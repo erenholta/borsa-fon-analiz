@@ -12,6 +12,8 @@ import ctypes
 import os
 import socket
 import subprocess
+
+_POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 import sys
 import time
 import urllib.request
@@ -65,7 +67,7 @@ def pencere_acik_mi() -> bool:
     komut = ("(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
              "Where-Object { $_.CommandLine -like '*BorsaFonAnaliz*pencere*' } | Measure-Object).Count")
     try:
-        cikti = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", komut],
+        cikti = subprocess.run([_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", komut],
                                capture_output=True, text=True, creationflags=GIZLI, timeout=30).stdout.strip()
         return int(cikti or "0") > 0
     except Exception:

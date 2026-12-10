@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+
+_POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 from pathlib import Path
 
 DURUM = Path(__file__).parent / "kayitlar" / "bildirim_durumu.json"
@@ -47,7 +49,7 @@ def windows_bildirim(baslik: str, metin: str) -> bool:
     )
     try:
         # Metin komut satırına değil ortam değişkenine konur: tırnak/karakter sorunu ve komut enjeksiyonu olmaz.
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", betik],
+        subprocess.run([_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", betik],
                        env={**os.environ, "BA_TOAST": xml}, timeout=15, check=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return True
