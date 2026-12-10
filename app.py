@@ -96,14 +96,68 @@ def piyasa_ozet(satirlar):
         t, sm = tur_sembol
         try:
             fiyat = veri.son_fiyat(t, sm)
-            kapanis = veri.gecmis(t, sm, "5d" if t != "TEFAS Fon" else "1mo")["Close"].dropna()
-            onceki = float(kapanis.iloc[-2]) if len(kapanis) > 1 else None
+            onceki = veri.onceki_kapanis(t, sm)
             return t, sm, fiyat, (fiyat / onceki - 1) * 100 if onceki else None, None
         except Exception as e:  # noqa: BLE001
             return t, sm, None, None, str(e)
 
     with ThreadPoolExecutor(max_workers=8) as havuz:
         return list(havuz.map(tek, satirlar))
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def gunluk_paket(tur, sembol):
+    """5 yıllık günlük veri + göstergeler + vade görünümü + sinyal karnesi: TEK sefer çekilir, her yerde kullanılır."""
+    ham = veri.gecmis(tur, sembol, "5y", "1d")
+    g = analiz.gostergeler(ham)
+    g.attrs.update(ham.attrs)
+    return {"g": g, "vade": analiz.vade_gorunumu(g), "karne": analiz.sinyal_karnesi(g, (5, 10, 20, 60, 120))}
+
+
+@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+def gun_ici(tur, sembol):
+    return analiz.gostergeler(veri.gecmis(tur, sembol, "1d", "5m"))
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def bist_ek(sembol):
+    """Temel veriler, analist, KAP ve haberleri AYNI ANDA çeker (eskiden sırayla bekliyordu)."""
+    s = sembol.strip().upper()
+    sonuc = veri.paralel({
+        "temel": lambda: veri.bist_temel(s),
+        "analist": lambda: veri.bist_analist(s),
+        "kap": lambda: veri.bist_haberler(s),
+        "haber": lambda: veri.google_haberler(f"{s} hisse"),
+    })
+    return {k: (v if not isinstance(v, Exception) else str(v) or type(v).__name__) for k, v in sonuc.items()}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def gelir_tablosu(sembol):
+    return veri.bist_gelir_tablosu(sembol)
+
+
+@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+def fiyatlar(ciftler):
+    """Birden çok varlığın güncel fiyatını aynı anda çeker."""
+    sonuc = veri.paralel({c: (lambda c=c: veri.son_fiyat(*c)) for c in ciftler})
+    return {c: (None if isinstance(v, Exception) else v) for c, v in sonuc.items()}
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def populer_hisse_tablosu(semboller):
+    veriler = veri.toplu_gecmis(list(semboller))
+    satir = []
+    for sm, df in veriler.items():
+        try:
+            g = analiz.gostergeler(df)
+            v = analiz.vade_gorunumu(g)
+            satir.append({"Sembol": sm, "Fiyat": round(float(g["Close"].iloc[-1]), 2),
+                          "1 Hafta %": analiz.getiri(g["Close"], 5), "1 Ay %": analiz.getiri(g["Close"], 21),
+                          "1 Yıl %": analiz.getiri(g["Close"], 252), "Kısa vade": v["kisa"], "Uzun vade": v["uzun"]})
+        except Exception:
+            pass
+    return pd.DataFrame(satir)
 
 
 DIGER = "✏️ Diğer (kendim yazacağım)"
@@ -250,10 +304,20 @@ def karar_kutusu(s: dict):
 
 
 # ---------- üst bar ----------
+import time as _zaman
+
+_BASLANGIC = _zaman.perf_counter()
 st.title("📈 Borsa & Fon Analiz")
 SAYFALAR = ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"]
 sayfa = st.segmented_control("Sayfa", SAYFALAR, default="🌍 Piyasa", label_visibility="collapsed", key="sayfa") \
     or "🌍 Piyasa"
+_bekci_yeri = st.container()  # alarm uyarısı her sayfada en üstte görünsün
+with st.sidebar:
+    st.markdown("### ⚙️")
+    if st.button("🔄 Verileri şimdi yenile", help="Önbelleği temizler ve her şeyi kaynaklardan yeniden çeker."):
+        st.cache_data.clear()
+        veri._TTL_DEPO.clear()
+        st.rerun()
 
 if sayfa == "⭐ Popüler":
     st.caption("Popüler hisse ve fonların kısa vade (gün–hafta) ve uzun vade (ay–yıl) görünümü. "
@@ -265,19 +329,7 @@ if sayfa == "⭐ Popüler":
         if ne == "BIST hisseleri":
             semboller, liste_kaynak = populer_hisseler()
             with st.spinner(f"{len(semboller)} hisse taranıyor…"):
-                veriler = toplu_gecmis(tuple(semboller))
-            satir = []
-            for sm, df in veriler.items():
-                try:
-                    g = analiz.gostergeler(df)
-                    v = analiz.vade_gorunumu(g)
-                    satir.append({"Sembol": sm, "Fiyat": round(float(g["Close"].iloc[-1]), 2),
-                                  "1 Hafta %": analiz.getiri(g["Close"], 5), "1 Ay %": analiz.getiri(g["Close"], 21),
-                                  "1 Yıl %": analiz.getiri(g["Close"], 252),
-                                  "Kısa vade": v["kisa"], "Uzun vade": v["uzun"]})
-                except Exception:
-                    pass
-            tablo = pd.DataFrame(satir)
+                tablo = populer_hisse_tablosu(tuple(semboller)).copy()
             kaynak_metni = f"Liste: {liste_kaynak} · Fiyat: {veri.kaynak('BIST Hisse').split(' · ')[0]}"
         else:
             pf = populer_fonlar()
@@ -369,7 +421,8 @@ def bekci():
         st.error("🔔 Aktif alarm: " + " · ".join(tetikli))
 
 
-bekci()
+with _bekci_yeri:
+    bekci()
 
 if sayfa == "🌍 Piyasa":
     izleme = tablo_oku(IZLEME, ["Tür", "Sembol"], [
@@ -443,14 +496,18 @@ if sayfa == "🔎 Analiz":
         try:
             with st.spinner("Veri çekiliyor…"):
                 donem, aralik, son_n = DONEM_SECENEK[donem_ad]
-                ham = gecmis(tur, sembol, donem, aralik)
-                if son_n:
-                    ham = ham.tail(son_n)
-                d = analiz.gostergeler(ham)
-                d.attrs.update(ham.attrs)
-                gunluk = d if aralik == "1d" and donem in ("1y", "2y", "5y") else \
-                    analiz.gostergeler(gecmis(tur, sembol, "1y", "1d"))
-                vade = analiz.vade_gorunumu(gunluk)
+                paket = gunluk_paket(tur, sembol)  # 5 yıllık günlük veri tek sefer
+                if aralik == "1d" and tur != "TEFAS Fon":
+                    gun_say = {"1mo": 21, "3mo": 63, "6mo": 126, "1y": 252, "2y": 504, "5y": 1260}[donem]
+                    d = paket["g"].tail(gun_say).copy()  # göstergeler 5 yıllık veriden: 200 günlük ortalama baştan dolu
+                    d.attrs.update(paket["g"].attrs)
+                else:
+                    ham = gecmis(tur, sembol, donem, aralik)
+                    if son_n:
+                        ham = ham.tail(son_n)
+                    d = analiz.gostergeler(ham)
+                    d.attrs.update(ham.attrs)
+                vade = paket["vade"]
             s = analiz.sinyal(d)
             sol, sag = st.columns([3, 1])
             with sol:
@@ -465,8 +522,8 @@ if sayfa == "🔎 Analiz":
                     st.warning(uyari)
                 if st.toggle("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?", key="karne_ac"):
                     try:
-                        uzun = analiz.gostergeler(gecmis(tur, sembol, "5y", "1d"))
-                        karne = analiz.sinyal_karnesi(uzun, (5, 10, 20, 60, 120))
+                        uzun = paket["g"]
+                        karne = paket["karne"]
                         if karne.empty:
                             st.info("Karne için en az ~1 yıllık günlük veri gerekir.")
                         else:
@@ -510,8 +567,11 @@ if sayfa == "🔎 Analiz":
 
             if tur == "BIST Hisse":
                 st.subheader("Temel analiz")
+                ek = bist_ek(sembol)
                 try:
-                    tm = bist_temel(sembol)
+                    tm = ek["temel"]
+                    if isinstance(tm, str):
+                        raise RuntimeError(tm)
                     cols = st.columns(4)
                     for i, (ad, deger) in enumerate(tm.items()):
                         cols[i % 4].metric(ad, sayi(deger, 2) if deger is not None else "—")
@@ -520,13 +580,15 @@ if sayfa == "🔎 Analiz":
                 st.caption(f"📡 Kaynak: {veri.KAYNAK_TEMEL}")
                 if st.toggle("Çeyreklik gelir tablosunu göster", key="gelir_ac"):
                     try:
-                        st.dataframe(veri.bist_gelir_tablosu(sembol), width="stretch")
+                        st.dataframe(gelir_tablosu(sembol), width="stretch")
                     except Exception as e:
                         st.info(f"Gelir tablosu alınamadı: {e}")
                     st.caption(f"📡 Kaynak: {veri.KAYNAK_GELIR}")
                 with st.expander("Analist görüşleri"):
                     try:
-                        an = analist(sembol)
+                        an = ek["analist"]
+                        if isinstance(an, str):
+                            raise RuntimeError(an)
                         tv = an.get("tavsiye") or {}
                         if tv:
                             a1, a2, a3 = st.columns(3)
@@ -545,7 +607,9 @@ if sayfa == "🔎 Analiz":
                     st.caption(f"📡 Kaynak: {veri.KAYNAK_ANALIST}")
                 with st.expander("KAP bildirimleri"):
                     try:
-                        kap = veri.bist_haberler(sembol)
+                        kap = ek["kap"]
+                        if isinstance(kap, str):
+                            raise RuntimeError(kap)
                         st.dataframe(kap, width="stretch", hide_index=True,
                                      column_config={"URL": st.column_config.LinkColumn("Bağlantı", display_text="KAP'ta aç")})
                     except Exception as e:
@@ -556,7 +620,10 @@ if sayfa == "🔎 Analiz":
                 st.caption("Biz yorum yazmıyoruz; başkalarının bu hisse hakkında yazdıklarını, nerede ve ne zaman "
                            "yazıldığıyla birlikte gösteriyoruz.")
                 try:
-                    hb = haberler(f"{sembol.upper()} hisse")
+                    hb = ek["haber"]
+                    if isinstance(hb, str):
+                        raise RuntimeError(hb)
+                    hb = hb.copy()
                     if hb.empty:
                         st.info("Bu hisse için yazı bulunamadı.")
                     else:
@@ -589,15 +656,14 @@ if sayfa == "🔎 Analiz":
             st.subheader("🧭 Özet ve yönlendirme")
             try:
                 with st.spinner("Özet hazırlanıyor…"):
-                    gunluk5 = analiz.gostergeler(gecmis(tur, sembol, "5y", "1d"))
-                    karne5 = analiz.sinyal_karnesi(gunluk5, (5, 10, 20, 60, 120))
-                    gun_ici = None
+                    gunluk5, karne5 = paket["g"], paket["karne"]
+                    gi = None
                     if tur != "TEFAS Fon":
                         try:
-                            gun_ici = analiz.gostergeler(gecmis(tur, sembol, "1d", "5m"))
+                            gi = gun_ici(tur, sembol)
                         except Exception:
-                            gun_ici = None
-                    yon = analiz.yonlendirme(gunluk5, karne5, gun_ici, fon=(tur == "TEFAS Fon"))
+                            gi = None
+                    yon = analiz.yonlendirme(gunluk5, karne5, gi, fon=(tur == "TEFAS Fon"))
                 kutu = st.container(border=True)
                 for baslik, metin in yon["satirlar"]:
                     kutu.markdown(f"**{baslik}:** {metin}")
@@ -670,19 +736,18 @@ if sayfa == "💼 Portföy":
         pf.dropna(subset=["Tür", "Sembol"]).to_csv(PORTFOY, index=False)
         st.success("Kaydedildi.")
     satirlar = []
-    for _, r in pf.dropna(subset=["Tür", "Sembol"]).iterrows():
-        try:
-            fiyat = son_fiyat(r["Tür"], r["Sembol"])
-            adet = float(r["Adet"] or 0)
-            maliyet = float(r["Maliyet (birim)"] or 0)
-            deger = fiyat * adet
-            kz = deger - maliyet * adet
-            satirlar.append({"Sembol": r["Sembol"], "Tür": r["Tür"], "Güncel fiyat": fiyat, "Değer": deger,
-                             "K/Z": kz, "K/Z %": (fiyat / maliyet - 1) * 100 if maliyet else None})
-        except Exception as e:
-            satirlar.append({"Sembol": r["Sembol"], "Tür": r["Tür"], "Güncel fiyat": None, "Değer": None,
-                             "K/Z": None, "K/Z %": None})
-            st.warning(f"{r['Sembol']}: {e}")
+    gecerli = pf.dropna(subset=["Tür", "Sembol"])
+    guncel = fiyatlar(tuple((r["Tür"], str(r["Sembol"]).strip()) for _, r in gecerli.iterrows()))
+    for _, r in gecerli.iterrows():
+        fiyat = guncel.get((r["Tür"], str(r["Sembol"]).strip()))
+        adet = float(r["Adet"]) if pd.notna(r["Adet"]) else 0.0
+        maliyet = float(r["Maliyet (birim)"]) if pd.notna(r["Maliyet (birim)"]) else 0.0
+        if fiyat is None:
+            st.warning(f"{r['Sembol']}: güncel fiyat alınamadı.")
+        deger = fiyat * adet if fiyat is not None else None
+        satirlar.append({"Sembol": r["Sembol"], "Tür": r["Tür"], "Güncel fiyat": fiyat, "Değer": deger,
+                         "K/Z": (deger - maliyet * adet) if deger is not None and maliyet else None,
+                         "K/Z %": (fiyat / maliyet - 1) * 100 if fiyat is not None and maliyet else None})
     if satirlar:
         sonuc = pd.DataFrame(satirlar)
         toplam = sonuc["Değer"].sum(skipna=True)
@@ -715,10 +780,10 @@ if sayfa == "💼 Portföy" and st.toggle("📋 Portföy karnesi – bu parayı 
         for _, r in pf.dropna(subset=["Tür", "Sembol", "Adet", "Maliyet (birim)", "Alış tarihi"]).iterrows():
             tarih = pd.Timestamp(r["Alış tarihi"])
             yatirilan = float(r["Adet"]) * float(r["Maliyet (birim)"])
-            try:
-                simdi = float(r["Adet"]) * son_fiyat(r["Tür"], r["Sembol"])
-            except Exception:
+            fiyat_ = fiyatlar(((r["Tür"], str(r["Sembol"]).strip()),)).get((r["Tür"], str(r["Sembol"]).strip()))
+            if fiyat_ is None:
                 continue
+            simdi = float(r["Adet"]) * fiyat_
             satir = {"Varlık": r["Sembol"], "Alış": tarih.strftime("%d.%m.%Y"), "Yatırılan": yatirilan, "Benim": simdi}
             for ad, df in olcut.items():
                 c = df["Close"].dropna()
@@ -775,3 +840,5 @@ if sayfa == "🔔 Alarmlar":
                 st.warning(f"{r['Sembol']}: {e}")
 
     alarm_kontrol()
+
+st.caption(f"⚡ Sayfa {(_zaman.perf_counter() - _BASLANGIC):.1f} sn'de hazırlandı.")

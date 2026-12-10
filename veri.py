@@ -449,3 +449,51 @@ def endeks_uyeleri(kod: str) -> list[str]:
     if kod == "XU030":
         return populer_hisseler()[0]
     return sorted(_dene(f"{kod} üyeleri", lambda: list(bp.Index(kod).component_symbols), 1))
+
+
+# ---------- hafif bellek içi önbellek (Streamlit dışı, iş parçacıklarında da çalışır) ----------
+_TTL_DEPO: dict = {}
+
+
+def _ttl_onbellek(saniye: int):
+    import functools
+
+    def sar(fn):
+        @functools.wraps(fn)
+        def ic(*a):
+            anahtar = (fn.__name__, a)
+            simdi = time.time()
+            if anahtar in _TTL_DEPO and simdi - _TTL_DEPO[anahtar][0] < saniye:
+                return _TTL_DEPO[anahtar][1]
+            deger = fn(*a)
+            _TTL_DEPO[anahtar] = (simdi, deger)
+            return deger
+        return ic
+    return sar
+
+
+@_ttl_onbellek(3600)
+def onceki_kapanis(tur: str, sembol: str) -> float | None:
+    """Dünkü kapanış: gün içinde değişmez, saatte bir tazelenmesi yeter."""
+    kapanis = gecmis(tur, sembol, "1mo" if tur == "TEFAS Fon" else "5d")["Close"].dropna()
+    bugun = pd.Timestamp.now().normalize()
+    onceki = kapanis[kapanis.index < bugun]
+    return float(onceki.iloc[-1]) if len(onceki) else (float(kapanis.iloc[-2]) if len(kapanis) > 1 else None)
+
+
+politika_faizi = _ttl_onbellek(86400)(politika_faizi)
+
+
+def paralel(isler: dict, en_fazla: int = 8) -> dict:
+    """{ad: fonksiyon} işlerini aynı anda çalıştırır; her sonuç ya değer ya da Exception'dır."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def calistir(fn):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            return e
+
+    with ThreadPoolExecutor(max_workers=min(en_fazla, max(1, len(isler)))) as havuz:
+        gelecek = {ad: havuz.submit(calistir, fn) for ad, fn in isler.items()}
+        return {ad: g.result() for ad, g in gelecek.items()}
