@@ -79,46 +79,51 @@ def _etiketle(df: pd.DataFrame, kaynak_adi: str, yedek: bool = False) -> pd.Data
     return df
 
 
-def _yf(sembol: str, donem: str) -> pd.DataFrame:
+def _yf(sembol: str, donem: str, aralik: str = "1d") -> pd.DataFrame:
     import yfinance as yf
 
-    return _duzelt(yf.Ticker(sembol).history(period=donem))
+    return _duzelt(yf.Ticker(sembol).history(period=donem, interval=aralik))
 
 
-def gecmis(tur: str, sembol: str, donem: str = "1y") -> pd.DataFrame:
+def gecmis(tur: str, sembol: str, donem: str = "1y", aralik: str = "1d") -> pd.DataFrame:
     """Fiyat geçmişi. Ana kaynak çalışmazsa yedek kaynağa geçer; kullanılan kaynak df.attrs['kaynak']'tadır."""
     sembol = sembol.strip()
     if tur == "Yurt Dışı":
-        return _etiketle(_dene(f"Yahoo {sembol}", lambda: _yf(sembol, donem)), "Yahoo Finance")
+        return _etiketle(_dene(f"Yahoo {sembol}", lambda: _yf(sembol, donem, aralik)), "Yahoo Finance")
 
     import borsapy as bp
 
     s = sembol.upper()
     if tur == "BIST Hisse":
         try:
-            return _etiketle(_dene(f"BIST {s}", lambda: _duzelt(bp.Ticker(s).history(period=donem))),
+            return _etiketle(_dene(f"BIST {s}", lambda: _duzelt(bp.Ticker(s).history(period=donem, interval=aralik))),
                              "TradingView (Borsa İstanbul verisi)")
         except Exception:
-            return _etiketle(_dene(f"BIST yedek {s}", lambda: _yf(s + ".IS", donem)),
+            return _etiketle(_dene(f"BIST yedek {s}", lambda: _yf(s + ".IS", donem, aralik)),
                              "Yahoo Finance (YEDEK kaynak)", yedek=True)
     if tur == "TEFAS Fon":
-        return _etiketle(_dene(f"TEFAS {s}", lambda: _duzelt(bp.Fund(s).history(period=donem))), "TEFAS")
+        gun_ici = aralik != "1d"
+        df = _etiketle(_dene(f"TEFAS {s}", lambda: _duzelt(bp.Fund(s).history(period="1mo" if gun_ici else donem))),
+                       "TEFAS")
+        if gun_ici:
+            df.attrs["not"] = "Fonlar günde bir fiyatlandığı için saatlik/günlük görünüm yerine son 1 ay gösteriliyor."
+        return df
     if tur == "Döviz / Altın":
         kod = sembol if "-" in sembol else s
         try:
-            return _etiketle(_dene(f"Döviz {kod}", lambda: _duzelt(bp.FX(kod).history(period=donem))),
+            return _etiketle(_dene(f"Döviz {kod}", lambda: _duzelt(bp.FX(kod).history(period=donem, interval=aralik))),
                              "doviz.com / canlidoviz / TradingView")
         except Exception:
             if kod in _YF_FX:
-                return _etiketle(_dene(f"Döviz yedek {kod}", lambda: _yf(_YF_FX[kod], donem)),
+                return _etiketle(_dene(f"Döviz yedek {kod}", lambda: _yf(_YF_FX[kod], donem, aralik)),
                                  "Yahoo Finance (YEDEK kaynak)", yedek=True)
             raise
     if tur == "Kripto (TL)":
         try:
-            return _etiketle(_dene(f"Kripto {s}", lambda: _duzelt(bp.Crypto(s).history(period=donem))), "BtcTurk")
+            return _etiketle(_dene(f"Kripto {s}", lambda: _duzelt(bp.Crypto(s).history(period=donem, interval=aralik))), "BtcTurk")
         except Exception:
             yf_kod = s.replace("TRY", "-TRY")
-            return _etiketle(_dene(f"Kripto yedek {s}", lambda: _yf(yf_kod, donem)),
+            return _etiketle(_dene(f"Kripto yedek {s}", lambda: _yf(yf_kod, donem, aralik)),
                              "Yahoo Finance (YEDEK kaynak)", yedek=True)
     raise ValueError(f"Bilinmeyen tür: {tur}")
 
@@ -328,3 +333,68 @@ def google_haberler(arama: str, adet: int = 30) -> pd.DataFrame:  # noqa: F811
     df = _dene("Google Haberler", lambda: _eski_google(arama, adet))
     df.insert(2, "Güven", df["Nerede yazıldı"].map(haber_guveni))
     return df
+
+
+# ---------- popüler listeler ve toplu tarama ----------
+POPULER_HISSE_YEDEK = ["AKBNK", "ASELS", "BIMAS", "EKGYS", "ENKAI", "EREGL", "FROTO", "GARAN", "ISCTR", "KCHOL",
+                       "KRDMD", "MGROS", "PETKM", "PGSUS", "SAHOL", "SASA", "SISE", "TCELL", "THYAO", "TOASO",
+                       "TTKOM", "TUPRS", "VAKBN", "YKBNK", "AEFES", "TAVHL", "ASTOR", "HALKB"]
+SECENEK = {
+    "Döviz / Altın": ["USD", "EUR", "GBP", "gram-altin", "ons-altin", "gumus", "BRENT"],
+    "Kripto (TL)": ["BTCTRY", "ETHTRY", "SOLTRY", "XRPTRY", "AVAXTRY", "USDTTRY"],
+    "Yurt Dışı": ["AAPL", "NVDA", "MSFT", "AMZN", "GOOGL", "TSLA", "META", "^GSPC", "BTC-USD"],
+}
+
+
+def populer_hisseler() -> tuple[list[str], str]:
+    """BIST 30 endeksindeki hisseler; ulaşılamazsa sabit büyük şirketler listesi."""
+    try:
+        import borsapy as bp
+
+        liste = _dene("BIST30 listesi", lambda: list(bp.Index("XU030").component_symbols), 1)
+        if liste:
+            return sorted(liste), "BIST 30 endeksi (Borsa İstanbul, TradingView üzerinden)"
+    except Exception:
+        pass
+    return POPULER_HISSE_YEDEK, "Sabit liste: Borsa İstanbul'un büyük şirketleri (BIST 30 listesine ulaşılamadı)"
+
+
+def populer_fonlar(adet: int = 25) -> pd.DataFrame:
+    """En çok yatırımcısı olan TEFAS yatırım fonları (yatırımcı sayısı yoksa 1 yıllık getiriye göre)."""
+    import borsapy as bp
+
+    df = _dene("TEFAS fon listesi", lambda: bp.screen_funds(fund_type="YAT", limit=300))
+    if df is None or df.empty:
+        raise ValueError("TEFAS fon listesi alınamadı.")
+    for sutun in ("investor_count", "investors", "yatirimci_sayisi"):
+        if sutun in df.columns:
+            df = df.sort_values(sutun, ascending=False)
+            df.attrs["siralama"] = "yatırımcı sayısına göre"
+            break
+    else:
+        df.attrs["siralama"] = "1 yıllık getiriye göre (yatırımcı sayısı verisi yok)"
+    return df.head(adet).reset_index(drop=True)
+
+
+def toplu_gecmis(semboller: list[str], donem: str = "1y") -> dict[str, pd.DataFrame]:
+    """Birçok BIST hissesinin günlük geçmişini tek seferde çeker."""
+    import borsapy as bp
+
+    sonuc: dict[str, pd.DataFrame] = {}
+    try:
+        tum = _dene("BIST toplu", lambda: bp.download(semboller, period=donem, interval="1d",
+                                                       group_by="ticker", progress=False))
+        for s in semboller:
+            try:
+                sonuc[s] = _duzelt(tum[s].dropna(how="all"))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    for s in semboller:  # toplu çekimde eksik kalanları tek tek tamamla
+        if s not in sonuc:
+            try:
+                sonuc[s] = gecmis("BIST Hisse", s, donem)
+            except Exception as e:
+                log.warning("tarama %s: %s", s, e)
+    return sonuc

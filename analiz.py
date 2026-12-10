@@ -117,3 +117,69 @@ def risk_ozet(seri: pd.Series) -> dict:
     oynaklik = float(g.std() * np.sqrt(252) * 100)
     dusus = float(((s / s.cummax()) - 1).min() * 100)
     return {"Yıllık oynaklık %": round(oynaklik, 1), "En büyük düşüş %": round(dusus, 1)}
+
+
+def _etiket(p: int) -> str:
+    return "🟢 Olumlu" if p >= 2 else ("🔴 Olumsuz" if p <= -2 else "🟡 Nötr")
+
+
+def vade_gorunumu(d: pd.DataFrame) -> dict:
+    """Günlük veriden kısa vade (gün-hafta) ve uzun vade (ay-yıl) görünümü.
+
+    Olumlu = göstergeler yükselişi destekliyor. Kâr garantisi değildir.
+    """
+    sonuc = {"kisa": "⚪ Veri yetersiz", "uzun": "⚪ Veri yetersiz", "kisa_neden": [], "uzun_neden": []}
+    if len(d) < 30:
+        return sonuc
+    s = d.iloc[-1]
+    c = float(s["Close"])
+
+    kp, kn = 0, []
+    if pd.notna(s["SMA20"]):
+        kp += 1 if c > s["SMA20"] else -1
+        kn.append("Fiyat 20 günlük ortalamanın " + ("üstünde" if c > s["SMA20"] else "altında"))
+    if pd.notna(s["RSI"]):
+        if s["RSI"] < 30:
+            kp += 1; kn.append(f"RSI {s['RSI']:.0f} (aşırı satım, tepki gelebilir)")
+        elif s["RSI"] > 70:
+            kp -= 1; kn.append(f"RSI {s['RSI']:.0f} (aşırı alım, düzeltme gelebilir)")
+        else:
+            kn.append(f"RSI {s['RSI']:.0f} (nötr)")
+    if pd.notna(s["MACD"]) and pd.notna(s["MACD_Sinyal"]):
+        kp += 1 if s["MACD"] > s["MACD_Sinyal"] else -1
+        kn.append("MACD sinyalin " + ("üstünde" if s["MACD"] > s["MACD_Sinyal"] else "altında"))
+    hafta = getiri(d["Close"], 5)
+    if hafta is not None:
+        kp += 1 if hafta > 0 else -1
+        kn.append(f"Son 1 hafta {hafta:+.1f}%")
+    sonuc["kisa"], sonuc["kisa_neden"] = _etiket(kp), kn
+
+    up, un = 0, []
+    if pd.notna(s["SMA200"]):
+        up += 1 if c > s["SMA200"] else -1
+        un.append("Fiyat 200 günlük ortalamanın " + ("üstünde" if c > s["SMA200"] else "altında"))
+        if pd.notna(s["SMA50"]):
+            up += 1 if s["SMA50"] > s["SMA200"] else -1
+            un.append("50 günlük ortalama 200 günlüğün " + ("üstünde" if s["SMA50"] > s["SMA200"] else "altında"))
+    elif pd.notna(s["SMA50"]):
+        up += 1 if c > s["SMA50"] else -1
+        un.append("Fiyat 50 günlük ortalamanın " + ("üstünde" if c > s["SMA50"] else "altında") + " (200 gün verisi yok)")
+    for ad, gun in (("6 ay", 126), ("1 yıl", 252)):
+        g = getiri(d["Close"], gun)
+        if g is not None:
+            up += 1 if g > 0 else -1
+            un.append(f"Son {ad} {g:+.1f}%")
+    sonuc["uzun"], sonuc["uzun_neden"] = _etiket(up), un
+    return sonuc
+
+
+def fon_vade_gorunumu(r1a, r3a, r6a, r1y) -> tuple[str, str]:
+    """TEFAS getiri yüzdelerinden kısa/uzun vade görünümü (fonlarda günlük fiyat olduğu için)."""
+    def isaret(x):
+        try:
+            return 1 if float(x) > 0 else -1
+        except (TypeError, ValueError):
+            return 0
+    kisa = isaret(r1a) + isaret(r3a)
+    uzun = isaret(r6a) + isaret(r1y)
+    return _etiket(kisa), _etiket(uzun)

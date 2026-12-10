@@ -22,7 +22,13 @@ PORTFOY = KLASOR / "portfoy.csv"
 ALARM = KLASOR / "alarmlar.csv"
 IZLEME = KLASOR / "izleme.csv"
 
-DONEMLER = {"1 Ay": "1mo", "3 Ay": "3mo", "6 Ay": "6mo", "1 Yıl": "1y", "2 Yıl": "2y", "5 Yıl": "5y"}
+# Dönem: (veri süresi, mum aralığı, son kaç mum gösterilsin)
+DONEM_SECENEK = {
+    "1 Saat": ("1d", "1m", 60), "1 Gün": ("1d", "5m", None), "1 Hafta": ("5d", "30m", None),
+    "1 Ay": ("1mo", "1d", None), "3 Ay": ("3mo", "1d", None), "6 Ay": ("6mo", "1d", None),
+    "1 Yıl": ("1y", "1d", None), "2 Yıl": ("2y", "1d", None), "5 Yıl": ("5y", "1d", None),
+}
+DONEMLER = {k: v[0] for k, v in DONEM_SECENEK.items() if v[1] == "1d"}  # fon grafiği için (günlük)
 
 st.set_page_config(page_title="Borsa & Fon Analiz", page_icon="📈", layout="wide")
 st.markdown("""<style>
@@ -38,17 +44,54 @@ YENILEME_SN = 30  # fiyatlar 30 saniyede bir tazelenir; fonlar günde bir fiyatl
 
 
 @st.cache_data(ttl=YENILEME_SN, show_spinner=False)
-def _gecmis_canli(tur, sembol, donem):
-    return veri.gecmis(tur, sembol, donem)
+def _gecmis_canli(tur, sembol, donem, aralik="1d"):
+    return veri.gecmis(tur, sembol, donem, aralik)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _gecmis_fon(tur, sembol, donem):
-    return veri.gecmis(tur, sembol, donem)
+def _gecmis_fon(tur, sembol, donem, aralik="1d"):
+    return veri.gecmis(tur, sembol, donem, aralik)
 
 
-def gecmis(tur, sembol, donem):
-    return (_gecmis_fon if tur == "TEFAS Fon" else _gecmis_canli)(tur, sembol, donem)
+def gecmis(tur, sembol, donem, aralik="1d"):
+    return (_gecmis_fon if tur == "TEFAS Fon" else _gecmis_canli)(tur, sembol, donem, aralik)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def populer_hisseler():
+    return veri.populer_hisseler()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def populer_fonlar():
+    return veri.populer_fonlar()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def toplu_gecmis(semboller):
+    return veri.toplu_gecmis(list(semboller))
+
+
+DIGER = "✏️ Diğer (kendim yazacağım)"
+
+
+def sembol_sec(tur: str, kutu, anahtar: str) -> str:
+    """Popüler seçenekler + istenirse elle yazma."""
+    try:
+        if tur == "BIST Hisse":
+            secenekler = populer_hisseler()[0]
+        elif tur == "TEFAS Fon":
+            pf = populer_fonlar()
+            secenekler = [f"{r.fund_code} – {str(r.name)[:45]}" for r in pf.itertuples()]
+        else:
+            secenekler = veri.SECENEK.get(tur, [])
+    except Exception:
+        secenekler = []
+    secenekler = list(secenekler) + [DIGER]
+    secim = kutu.selectbox("Sembol (popülerler)", secenekler, key=anahtar + tur)
+    if secim == DIGER:
+        return kutu.text_input("Sembolü yaz", veri.ORNEK[tur], help=veri.IPUCU[tur], key=anahtar + tur + "_yaz")
+    return secim.split(" – ")[0]
 
 
 @st.cache_data(ttl=YENILEME_SN, show_spinner=False)
@@ -138,8 +181,58 @@ def karar_kutusu(s: dict):
 
 # ---------- üst bar ----------
 st.title("📈 Borsa & Fon Analiz")
-sekme_piyasa, sekme_analiz, sekme_fon, sekme_portfoy, sekme_alarm, sekme_kaynak = st.tabs(
-    ["🌍 Piyasa", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"])
+sekme_piyasa, sekme_populer, sekme_analiz, sekme_fon, sekme_portfoy, sekme_alarm, sekme_kaynak = st.tabs(
+    ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"])
+
+with sekme_populer:
+    st.caption("Popüler hisse ve fonların kısa vade (gün–hafta) ve uzun vade (ay–yıl) görünümü. "
+               "🟢 Olumlu = göstergeler yükselişi destekliyor; kâr garantisi değildir.")
+    ne = st.radio("Liste", ["BIST hisseleri", "TEFAS fonları"], horizontal=True)
+    filtre = st.selectbox("Göster", ["Hepsi", "Kısa vadede olumlu", "Uzun vadede olumlu",
+                                      "Kısa ve uzun vadede olumlu", "Olumsuz olanlar"])
+    try:
+        if ne == "BIST hisseleri":
+            semboller, liste_kaynak = populer_hisseler()
+            with st.spinner(f"{len(semboller)} hisse taranıyor…"):
+                veriler = toplu_gecmis(tuple(semboller))
+            satir = []
+            for sm, df in veriler.items():
+                try:
+                    g = analiz.gostergeler(df)
+                    v = analiz.vade_gorunumu(g)
+                    satir.append({"Sembol": sm, "Fiyat": round(float(g["Close"].iloc[-1]), 2),
+                                  "1 Hafta %": analiz.getiri(g["Close"], 5), "1 Ay %": analiz.getiri(g["Close"], 21),
+                                  "1 Yıl %": analiz.getiri(g["Close"], 252),
+                                  "Kısa vade": v["kisa"], "Uzun vade": v["uzun"]})
+                except Exception:
+                    pass
+            tablo = pd.DataFrame(satir)
+            kaynak_metni = f"Liste: {liste_kaynak} · Fiyat: {veri.kaynak('BIST Hisse').split(' · ')[0]}"
+        else:
+            pf = populer_fonlar()
+            tablo = pd.DataFrame([{
+                "Kod": r.get("fund_code"), "Ad": r.get("name"),
+                "1 Ay %": r.get("return_1m"), "3 Ay %": r.get("return_3m"), "1 Yıl %": r.get("return_1y"),
+                "Kısa vade": analiz.fon_vade_gorunumu(r.get("return_1m"), r.get("return_3m"), None, None)[0],
+                "Uzun vade": analiz.fon_vade_gorunumu(None, None, r.get("return_6m"), r.get("return_1y"))[1],
+            } for r in pf.to_dict("records")])
+            kaynak_metni = (f"Liste ve getiriler: TEFAS (tefas.gov.tr), {pf.attrs.get('siralama', '')}. "
+                            "Fonlarda görünüm 1-3 aylık (kısa) ve 6-12 aylık (uzun) getirilerden hesaplanır.")
+        if not tablo.empty:
+            if filtre == "Kısa vadede olumlu":
+                tablo = tablo[tablo["Kısa vade"].str.contains("Olumlu")]
+            elif filtre == "Uzun vadede olumlu":
+                tablo = tablo[tablo["Uzun vade"].str.contains("Olumlu")]
+            elif filtre == "Kısa ve uzun vadede olumlu":
+                tablo = tablo[tablo["Kısa vade"].str.contains("Olumlu") & tablo["Uzun vade"].str.contains("Olumlu")]
+            elif filtre == "Olumsuz olanlar":
+                tablo = tablo[tablo["Kısa vade"].str.contains("Olumsuz") | tablo["Uzun vade"].str.contains("Olumsuz")]
+            st.dataframe(tablo.round(1), width="stretch", hide_index=True)
+        else:
+            st.info("Liste boş geldi.")
+        st.caption(f"📡 Kaynak: {kaynak_metni} · Görünümler bu uygulamada hesaplanır.")
+    except Exception as e:
+        st.error(f"Popüler liste alınamadı: {e}")
 
 with sekme_kaynak:
     st.subheader("Veriler nereden geliyor?")
@@ -184,12 +277,20 @@ with sekme_piyasa:
 with sekme_analiz:
     k1, k2, k3 = st.columns([1.2, 1.2, 1])
     tur = k1.selectbox("Piyasa", veri.TURLER)
-    sembol = k2.text_input("Sembol", veri.ORNEK[tur], help=veri.IPUCU[tur])
-    donem_ad = k3.selectbox("Dönem", list(DONEMLER), index=3)
+    sembol = sembol_sec(tur, k2, "analiz")
+    donem_ad = k3.selectbox("Dönem", list(DONEM_SECENEK), index=6)
     if sembol:
         try:
             with st.spinner("Veri çekiliyor…"):
-                d = analiz.gostergeler(gecmis(tur, sembol, DONEMLER[donem_ad]))
+                donem, aralik, son_n = DONEM_SECENEK[donem_ad]
+                ham = gecmis(tur, sembol, donem, aralik)
+                if son_n:
+                    ham = ham.tail(son_n)
+                d = analiz.gostergeler(ham)
+                d.attrs.update(ham.attrs)
+                gunluk = d if aralik == "1d" and donem in ("1y", "2y", "5y") else \
+                    analiz.gostergeler(gecmis(tur, sembol, "1y", "1d"))
+                vade = analiz.vade_gorunumu(gunluk)
             s = analiz.sinyal(d)
             sol, sag = st.columns([3, 1])
             with sol:
@@ -203,6 +304,19 @@ with sekme_analiz:
                 if uyari:
                     st.warning(uyari)
             with sag:
+                if d.attrs.get("not"):
+                    st.info(d.attrs["not"])
+                st.markdown("### Vade görünümü")
+                st.markdown(f"**Kısa vade** (gün–hafta): {vade['kisa']}")
+                for n in vade["kisa_neden"]:
+                    st.caption("• " + n)
+                st.markdown(f"**Uzun vade** (ay–yıl): {vade['uzun']}")
+                for n in vade["uzun_neden"]:
+                    st.caption("• " + n)
+                st.caption("Vade görünümü günlük verilerden hesaplanır. 🟢 Olumlu = göstergeler yükselişi destekliyor; "
+                           "kâr garantisi değildir.")
+                st.divider()
+                st.caption(f"Aşağıdaki karar seçili dönemin ({donem_ad}) grafiğine göredir.")
                 karar_kutusu(s)
                 st.divider()
                 c = d["Close"]
