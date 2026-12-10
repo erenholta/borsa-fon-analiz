@@ -1,0 +1,119 @@
+"""Teknik göstergeler ve kural tabanlı sinyal.
+
+Bütün hesaplar burada, pandas ile yapılır; veri kaynağından bağımsızdır.
+Sinyal bir yatırım tavsiyesi değildir: göstergelerin basit kurallarla
+yorumlanmasıdır ve her kararın nedeni ekranda yazılır.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def gostergeler(df: pd.DataFrame) -> pd.DataFrame:
+    """Close sütunu olan bir tabloya gösterge sütunlarını ekler."""
+    d = df.copy()
+    c = d["Close"].astype(float)
+
+    d["SMA20"] = c.rolling(20).mean()
+    d["SMA50"] = c.rolling(50).mean()
+    d["SMA200"] = c.rolling(200).mean()
+
+    # RSI (14) – Wilder yumuşatması
+    delta = c.diff()
+    kazanc = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    kayip = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    rs = kazanc / kayip.replace(0, np.nan)
+    d["RSI"] = 100 - 100 / (1 + rs)
+    d.loc[(kayip == 0) & (kazanc > 0), "RSI"] = 100.0
+
+    # MACD (12, 26, 9)
+    ema12 = c.ewm(span=12, adjust=False).mean()
+    ema26 = c.ewm(span=26, adjust=False).mean()
+    d["MACD"] = ema12 - ema26
+    d["MACD_Sinyal"] = d["MACD"].ewm(span=9, adjust=False).mean()
+    d["MACD_Hist"] = d["MACD"] - d["MACD_Sinyal"]
+
+    # Bollinger (20, 2)
+    std20 = c.rolling(20).std()
+    d["BB_Ust"] = d["SMA20"] + 2 * std20
+    d["BB_Alt"] = d["SMA20"] - 2 * std20
+    return d
+
+
+def sinyal(d: pd.DataFrame) -> dict:
+    """Son satıra bakarak ALINIR / ALINMAZ / NÖTR kararı ve nedenlerini döner."""
+    if len(d) < 30 or d["Close"].dropna().empty:
+        return {"karar": "VERİ YETERSİZ", "puan": 0, "nedenler": ["En az 30 günlük veri gerekir."]}
+
+    son = d.iloc[-1]
+    onceki = d.iloc[-2]
+    c = float(son["Close"])
+    puan = 0
+    nedenler: list[tuple[int, str]] = []
+
+    def ekle(p: int, metin: str):
+        nonlocal puan
+        puan += p
+        nedenler.append((p, metin))
+
+    if pd.notna(son["SMA50"]):
+        if c > son["SMA50"]:
+            ekle(+1, "Fiyat 50 günlük ortalamanın üstünde (kısa-orta vade trend yukarı).")
+        else:
+            ekle(-1, "Fiyat 50 günlük ortalamanın altında (kısa-orta vade trend aşağı).")
+
+    if pd.notna(son["SMA200"]) and pd.notna(son["SMA50"]):
+        if son["SMA50"] > son["SMA200"]:
+            ekle(+1, "50 günlük ortalama 200 günlüğün üstünde (uzun vade trend yukarı).")
+        else:
+            ekle(-1, "50 günlük ortalama 200 günlüğün altında (uzun vade trend aşağı).")
+
+    if pd.notna(son["RSI"]):
+        r = float(son["RSI"])
+        if r < 30:
+            ekle(+1, f"RSI {r:.0f}: aşırı satım bölgesi, tepki yükselişi gelebilir.")
+        elif r > 70:
+            ekle(-1, f"RSI {r:.0f}: aşırı alım bölgesi, düzeltme gelebilir.")
+        else:
+            ekle(0, f"RSI {r:.0f}: nötr bölge.")
+
+    if pd.notna(son["MACD"]) and pd.notna(son["MACD_Sinyal"]):
+        yukari = son["MACD"] > son["MACD_Sinyal"]
+        kesisti = (onceki["MACD"] > onceki["MACD_Sinyal"]) != yukari
+        if yukari:
+            ekle(+1, "MACD sinyal çizgisinin üstünde" + (" (yeni yukarı kesişim)." if kesisti else "."))
+        else:
+            ekle(-1, "MACD sinyal çizgisinin altında" + (" (yeni aşağı kesişim)." if kesisti else "."))
+
+    if pd.notna(son["BB_Alt"]) and pd.notna(son["BB_Ust"]):
+        if c < son["BB_Alt"]:
+            ekle(+1, "Fiyat Bollinger alt bandının altında (aşırı düşüş).")
+        elif c > son["BB_Ust"]:
+            ekle(-1, "Fiyat Bollinger üst bandının üstünde (aşırı yükseliş).")
+
+    if puan >= 2:
+        karar = "ALINIR"
+    elif puan <= -2:
+        karar = "ALINMAZ"
+    else:
+        karar = "NÖTR"
+    return {"karar": karar, "puan": puan, "nedenler": [m for _, m in nedenler], "detay": nedenler}
+
+
+def getiri(seri: pd.Series, gun: int) -> float | None:
+    s = seri.dropna()
+    if len(s) <= gun:
+        return None
+    return float(s.iloc[-1] / s.iloc[-1 - gun] - 1) * 100
+
+
+def risk_ozet(seri: pd.Series) -> dict:
+    """Günlük kapanışlardan yıllık oynaklık ve en büyük düşüş."""
+    s = seri.dropna().astype(float)
+    if len(s) < 20:
+        return {}
+    g = s.pct_change().dropna()
+    oynaklik = float(g.std() * np.sqrt(252) * 100)
+    dusus = float(((s / s.cummax()) - 1).min() * 100)
+    return {"Yıllık oynaklık %": round(oynaklik, 1), "En büyük düşüş %": round(dusus, 1)}

@@ -1,0 +1,330 @@
+"""Veri kaynakları: BIST, TEFAS fonları, döviz/altın, kripto (BtcTurk), yurt dışı.
+
+borsapy  -> BIST hisse, TEFAS fon, döviz/altın, kripto
+yfinance -> yurt dışı hisse ve kripto (USD)
+BIST verisi ücretsiz kaynaklarda yaklaşık 15 dakika gecikmelidir; fon fiyatları günlüktür.
+"""
+from __future__ import annotations
+
+import pandas as pd
+
+TURLER = ["BIST Hisse", "TEFAS Fon", "Döviz / Altın", "Kripto (TL)", "Yurt Dışı"]
+
+ORNEK = {
+    "BIST Hisse": "THYAO",
+    "TEFAS Fon": "TTE",
+    "Döviz / Altın": "USD",
+    "Kripto (TL)": "BTCTRY",
+    "Yurt Dışı": "AAPL",
+}
+
+IPUCU = {
+    "BIST Hisse": "Hisse kodu: THYAO, ASELS, KCHOL…",
+    "TEFAS Fon": "Fon kodu: TTE, AAK, YAF…",
+    "Döviz / Altın": "USD, EUR, GBP, gram-altin, ons-altin, gumus, BRENT",
+    "Kripto (TL)": "BtcTurk çifti: BTCTRY, ETHTRY, AVAXTRY…",
+    "Yurt Dışı": "Yahoo kodu: AAPL, NVDA, MSFT, BTC-USD, ^GSPC…",
+}
+
+
+def _duzelt(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or len(df) == 0:
+        raise ValueError("Veri gelmedi.")
+    df = df.copy()
+    if "Close" not in df.columns:
+        for aday in ("Price", "Fiyat", "close", "price"):
+            if aday in df.columns:
+                df = df.rename(columns={aday: "Close"})
+                break
+    if "Close" not in df.columns:
+        raise ValueError(f"Fiyat sütunu bulunamadı: {list(df.columns)}")
+    df.index = pd.to_datetime(df.index)
+    if getattr(df.index, "tz", None) is not None:
+        df.index = df.index.tz_localize(None)
+    return df.sort_index()
+
+
+import logging
+import time
+from pathlib import Path
+
+_LOG = Path(__file__).parent / "kayitlar" / "hata.log"
+_LOG.parent.mkdir(exist_ok=True)
+logging.basicConfig(filename=_LOG, level=logging.WARNING, encoding="utf-8",
+                    format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("borsa-analiz")
+
+# yedek kaynak (Yahoo Finance) sembolleri
+_YF_FX = {"USD": "USDTRY=X", "EUR": "EURTRY=X", "GBP": "GBPTRY=X", "CHF": "CHFTRY=X",
+          "JPY": "JPYTRY=X", "ons-altin": "GC=F", "BRENT": "BZ=F", "gumus": "SI=F"}
+
+
+def _dene(is_adi: str, fn, deneme: int = 2, bekle: float = 1.5):
+    """Geçici ağ hatalarına karşı tekrar dener; her hatayı hata.log'a yazar."""
+    son_hata = None
+    for i in range(deneme):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            son_hata = e
+            log.warning("%s başarısız (deneme %d): %s", is_adi, i + 1, e)
+            if i + 1 < deneme:
+                time.sleep(bekle)
+    raise son_hata
+
+
+def _etiketle(df: pd.DataFrame, kaynak_adi: str, yedek: bool = False) -> pd.DataFrame:
+    df.attrs["kaynak"] = kaynak_adi
+    df.attrs["yedek"] = yedek
+    return df
+
+
+def _yf(sembol: str, donem: str) -> pd.DataFrame:
+    import yfinance as yf
+
+    return _duzelt(yf.Ticker(sembol).history(period=donem))
+
+
+def gecmis(tur: str, sembol: str, donem: str = "1y") -> pd.DataFrame:
+    """Fiyat geçmişi. Ana kaynak çalışmazsa yedek kaynağa geçer; kullanılan kaynak df.attrs['kaynak']'tadır."""
+    sembol = sembol.strip()
+    if tur == "Yurt Dışı":
+        return _etiketle(_dene(f"Yahoo {sembol}", lambda: _yf(sembol, donem)), "Yahoo Finance")
+
+    import borsapy as bp
+
+    s = sembol.upper()
+    if tur == "BIST Hisse":
+        try:
+            return _etiketle(_dene(f"BIST {s}", lambda: _duzelt(bp.Ticker(s).history(period=donem))),
+                             "TradingView (Borsa İstanbul verisi)")
+        except Exception:
+            return _etiketle(_dene(f"BIST yedek {s}", lambda: _yf(s + ".IS", donem)),
+                             "Yahoo Finance (YEDEK kaynak)", yedek=True)
+    if tur == "TEFAS Fon":
+        return _etiketle(_dene(f"TEFAS {s}", lambda: _duzelt(bp.Fund(s).history(period=donem))), "TEFAS")
+    if tur == "Döviz / Altın":
+        kod = sembol if "-" in sembol else s
+        try:
+            return _etiketle(_dene(f"Döviz {kod}", lambda: _duzelt(bp.FX(kod).history(period=donem))),
+                             "doviz.com / canlidoviz / TradingView")
+        except Exception:
+            if kod in _YF_FX:
+                return _etiketle(_dene(f"Döviz yedek {kod}", lambda: _yf(_YF_FX[kod], donem)),
+                                 "Yahoo Finance (YEDEK kaynak)", yedek=True)
+            raise
+    if tur == "Kripto (TL)":
+        try:
+            return _etiketle(_dene(f"Kripto {s}", lambda: _duzelt(bp.Crypto(s).history(period=donem))), "BtcTurk")
+        except Exception:
+            yf_kod = s.replace("TRY", "-TRY")
+            return _etiketle(_dene(f"Kripto yedek {s}", lambda: _yf(yf_kod, donem)),
+                             "Yahoo Finance (YEDEK kaynak)", yedek=True)
+    raise ValueError(f"Bilinmeyen tür: {tur}")
+
+
+def son_fiyat(tur: str, sembol: str) -> float:
+    """Güncel fiyat; olmazsa son kapanış. Mantıksız değerleri (0, negatif, boş) reddeder."""
+    fiyat = None
+    try:
+        import borsapy as bp
+
+        s = sembol.strip()
+        if tur == "BIST Hisse":
+            fiyat = float(_dene("anlık BIST", lambda: bp.Ticker(s.upper()).fast_info["last_price"], 1))
+        elif tur == "Döviz / Altın":
+            fiyat = float(_dene("anlık döviz", lambda: bp.FX(s if "-" in s else s.upper()).current["last"], 1))
+        elif tur == "Kripto (TL)":
+            fiyat = float(_dene("anlık kripto", lambda: bp.Crypto(s.upper()).current["last"], 1))
+        elif tur == "TEFAS Fon":
+            fiyat = float(_dene("anlık fon", lambda: bp.Fund(s.upper()).info["price"], 1))
+    except Exception:
+        fiyat = None
+    if fiyat is None or not (fiyat > 0):
+        fiyat = float(gecmis(tur, sembol, "1mo")["Close"].dropna().iloc[-1])
+    if not (fiyat > 0):
+        raise ValueError("Kaynaktan geçersiz fiyat geldi.")
+    return fiyat
+
+
+def tazelik(tur: str, df: pd.DataFrame) -> str | None:
+    """Veri beklenenden eskiyse uyarı metni döner."""
+    son = df.index[-1]
+    gun = (pd.Timestamp.now() - son).days
+    sinir = {"TEFAS Fon": 5, "BIST Hisse": 4, "Yurt Dışı": 4}.get(tur, 3)
+    if gun > sinir:
+        return f"Dikkat: son veri {son:%d.%m.%Y} tarihli ({gun} gün önce). Kaynak güncellenmemiş olabilir."
+    return None
+
+
+def bist_temel(sembol: str) -> dict:
+    import borsapy as bp
+
+    t = bp.Ticker(sembol.strip().upper())
+    fi = t.fast_info
+    alanlar = {
+        "Son fiyat": "last_price",
+        "Piyasa değeri": "market_cap",
+        "F/K": "pe_ratio",
+        "PD/DD": "pb_ratio",
+        "52 hafta en yüksek": "year_high",
+        "52 hafta en düşük": "year_low",
+        "Halka açıklık %": "free_float",
+        "Yabancı oranı %": "foreign_ratio",
+    }
+    sonuc = {}
+    for ad, anahtar in alanlar.items():
+        try:
+            sonuc[ad] = fi[anahtar]
+        except Exception:
+            sonuc[ad] = None
+    return sonuc
+
+
+def bist_gelir_tablosu(sembol: str) -> pd.DataFrame:
+    import borsapy as bp
+
+    return bp.Ticker(sembol.strip().upper()).quarterly_income_stmt
+
+
+def bist_haberler(sembol: str):
+    import borsapy as bp
+
+    return bp.Ticker(sembol.strip().upper()).news
+
+
+def fon_bilgi(kod: str) -> dict:
+    import borsapy as bp
+
+    return dict(bp.Fund(kod.strip().upper()).info)
+
+
+def fon_karsilastir(kodlar: list[str]) -> dict:
+    import borsapy as bp
+
+    return bp.compare_funds([k.strip().upper() for k in kodlar if k.strip()][:10])
+
+
+# ---------- veri kaynakları (her ekranda gösterilir) ----------
+KAYNAK = {
+    "BIST Hisse": "Fiyat: TradingView (Borsa İstanbul verisi, ücretsiz katmanda ~15 dk gecikmeli) · borsapy kütüphanesi",
+    "TEFAS Fon": "Fiyat ve fon bilgisi: TEFAS – tefas.gov.tr (günde bir fiyat) · borsapy kütüphanesi",
+    "Döviz / Altın": "Kur ve altın: doviz.com / canlidoviz.com / TradingView · borsapy kütüphanesi",
+    "Kripto (TL)": "Kripto: BtcTurk borsası (api.btcturk.com) · borsapy kütüphanesi",
+    "Yurt Dışı": "Fiyat: Yahoo Finance (finance.yahoo.com) · yfinance kütüphanesi",
+}
+KAYNAK_TEMEL = "F/K, PD/DD, piyasa değeri: İş Yatırım (isyatirim.com.tr) · halka açıklık/yabancı oranı: İş Yatırım / KAP"
+KAYNAK_GELIR = "Gelir tablosu: İş Yatırım (isyatirim.com.tr), şirketlerin KAP'a verdiği finansal tablolardan"
+KAYNAK_KAP = "Bildirimler: KAP – Kamuyu Aydınlatma Platformu (kap.org.tr), resmî kaynak"
+KAYNAK_ANALIST = "Hedef fiyat ve tavsiye: İş Yatırım · analist sayıları: hedeffiyat.com.tr"
+KAYNAK_HABER = "Haber ve yorum yazıları: Google Haberler RSS (news.google.com); her satırda yazının yayımlandığı site gösterilir"
+
+KAYNAK_LISTESI = [
+    ("BIST hisse fiyatları", "TradingView", "https://tr.tradingview.com", "~15 dk gecikmeli"),
+    ("Şirket oranları, finansal tablolar, analist hedef fiyatı", "İş Yatırım", "https://www.isyatirim.com.tr", "Bilanço dönemlerinde güncellenir"),
+    ("Şirket bildirimleri (KAP)", "Kamuyu Aydınlatma Platformu", "https://www.kap.org.tr", "Anlık, resmî"),
+    ("Analist tavsiye sayıları", "hedeffiyat.com.tr", "https://www.hedeffiyat.com.tr", "Raporlar geldikçe"),
+    ("Yatırım fonları", "TEFAS", "https://www.tefas.gov.tr", "Günlük"),
+    ("Döviz ve altın", "doviz.com / canlidoviz.com / TradingView", "https://www.doviz.com", "Gün içi"),
+    ("Kripto (TL)", "BtcTurk", "https://www.btcturk.com", "Anlık"),
+    ("Yurt dışı hisse ve kripto (USD)", "Yahoo Finance", "https://finance.yahoo.com", "Borsasına göre gecikmeli"),
+    ("Hisse haber ve yorum yazıları", "Google Haberler", "https://news.google.com", "Yayımlandıkça"),
+]
+
+
+def kaynak(tur: str) -> str:
+    return KAYNAK.get(tur, "")
+
+
+def bist_analist(sembol: str) -> dict:
+    import borsapy as bp
+
+    t = bp.Ticker(sembol.strip().upper())
+    sonuc = {}
+    try:
+        sonuc["tavsiye"] = dict(t.recommendations)
+    except Exception as e:
+        sonuc["tavsiye_hata"] = str(e)
+    try:
+        sonuc["ozet"] = dict(t.recommendations_summary)
+    except Exception as e:
+        sonuc["ozet_hata"] = str(e)
+    return sonuc
+
+
+def google_haberler(arama: str, adet: int = 25) -> pd.DataFrame:
+    """Google Haberler RSS: başlık, yayımlayan site, zaman, bağlantı."""
+    import urllib.parse
+    import urllib.request
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+
+    url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(arama)
+           + "&hl=tr&gl=TR&ceid=TR:tr")
+    istek = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(istek, timeout=15) as yanit:
+        kok = ET.fromstring(yanit.read())
+    satirlar = []
+    for item in kok.iter("item"):
+        kaynak_el = item.find("source")
+        site = kaynak_el.text if kaynak_el is not None else ""
+        baslik = item.findtext("title", "")
+        if site and baslik.endswith(" - " + site):
+            baslik = baslik[: -len(" - " + site)]
+        try:
+            zaman = parsedate_to_datetime(item.findtext("pubDate", "")).astimezone(
+                __import__("zoneinfo").ZoneInfo("Europe/Istanbul")).replace(tzinfo=None)
+        except Exception:
+            zaman = None
+        satirlar.append({"Zaman": zaman, "Nerede yazıldı": site, "Başlık": baslik,
+                         "Bağlantı": item.findtext("link", "")})
+        if len(satirlar) >= adet:
+            break
+    df = pd.DataFrame(satirlar, columns=["Zaman", "Nerede yazıldı", "Başlık", "Bağlantı"])
+    return df.sort_values("Zaman", ascending=False, na_position="last")
+
+
+def yorum_sayfalari(sembol: str) -> list[tuple[str, str]]:
+    """Yatırımcı yorumlarının yazıldığı sayfalar (tarayıcıda açılır)."""
+    import urllib.parse as up
+
+    s = sembol.strip().upper()
+    return [
+        ("Investing.com – hisse sayfası ve yorumlar", f"https://tr.investing.com/search/?q={up.quote(s)}"),
+        ("X (Twitter) – canlı paylaşımlar", f"https://x.com/search?q={up.quote('$' + s)}&f=live"),
+        ("Ekşi Sözlük", f"https://eksisozluk.com/?q={up.quote(s)}"),
+        ("TradingView – fikirler", f"https://tr.tradingview.com/symbols/BIST-{s}/ideas/"),
+        ("Reddit", f"https://www.reddit.com/search/?q={up.quote(s + ' hisse')}&sort=new"),
+    ]
+
+
+# ---------- haber kaynağı güvenilirliği ----------
+# Tanınmış, editoryal denetimi olan haber kuruluşları ve resmî kurumlar.
+# Listede olmayan siteler "Doğrulanmamış" olarak işaretlenir (yanlış demek değildir, kontrol edilmemiştir).
+RESMI = ["kap.org.tr", "kap", "borsa istanbul", "spk", "tcmb", "merkez bankası"]
+TANINMIS = [
+    "anadolu ajansı", "aa", "bloomberg ht", "bloomberght", "bloomberg", "reuters", "dünya", "dunya",
+    "ekonomim", "habertürk", "haberturk", "ntv", "cnbc-e", "cnbce", "hürriyet", "hurriyet", "milliyet",
+    "sabah", "sözcü", "sozcu", "cumhuriyet", "bbc", "dw", "euronews", "trt haber", "foreks", "matriks",
+    "forinvest", "para analiz", "paraanaliz", "investing.com", "tr.investing.com", "bigpara",
+    "ekonomi gazetesi", "ekonomigazetesi", "karar", "t24", "gazete oksijen", "oksijen", "yeni şafak",
+    "türkiye gazetesi", "fintables", "iş yatırım", "midas", "en para", "dünya gazetesi",
+]
+
+
+def haber_guveni(site: str) -> str:
+    s = (site or "").strip().lower()
+    if any(s == r or s.startswith(r + " ") or r in s for r in RESMI if len(r) > 3) or s == "kap":
+        return "✅ Resmî"
+    if any(s == t or t in s for t in TANINMIS if len(t) > 2) or s in ("aa", "dw", "ntv", "bbc"):
+        return "🟢 Tanınmış haber kuruluşu"
+    return "⚠️ Doğrulanmamış site"
+
+
+_eski_google = google_haberler
+
+
+def google_haberler(arama: str, adet: int = 30) -> pd.DataFrame:  # noqa: F811
+    df = _dene("Google Haberler", lambda: _eski_google(arama, adet))
+    df.insert(2, "Güven", df["Nerede yazıldı"].map(haber_guveni))
+    return df

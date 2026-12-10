@@ -1,0 +1,13 @@
+[server]
+address = "127.0.0.1"        # sadece bu bilgisayardan erişilir (telefon için baslat_telefon.bat)
+port = 8501
+headless = true
+enableXsrfProtection = true
+enableCORS = true
+runOnSave = false
+
+[browser]
+gatherUsageStats = false     # kullanım verisi kimseye gönderilmez
+
+[client]
+toolbarMode = "minimal"

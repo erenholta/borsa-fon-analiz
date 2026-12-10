@@ -1,0 +1,394 @@
+"""Borsa & Fon Analiz – şahsi kullanım için analiz uygulaması.
+
+Çalıştırma: baslat.bat (Windows) ya da
+    python -m streamlit run app.py --server.address 0.0.0.0
+Alım-satım yapmaz; sadece veriyi ve göstergeleri gösterir.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+import analiz
+import veri
+
+KLASOR = Path(__file__).parent / "kayitlar"
+KLASOR.mkdir(exist_ok=True)
+PORTFOY = KLASOR / "portfoy.csv"
+ALARM = KLASOR / "alarmlar.csv"
+IZLEME = KLASOR / "izleme.csv"
+
+DONEMLER = {"1 Ay": "1mo", "3 Ay": "3mo", "6 Ay": "6mo", "1 Yıl": "1y", "2 Yıl": "2y", "5 Yıl": "5y"}
+
+st.set_page_config(page_title="Borsa & Fon Analiz", page_icon="📈", layout="wide")
+st.markdown("""<style>
+#MainMenu, header [data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"],
+[data-testid="stAppDeployButton"], footer {display: none !important; visibility: hidden !important;}
+header[data-testid="stHeader"] {background: transparent; height: 0;}
+.block-container {padding-top: 1.2rem;}
+</style>""", unsafe_allow_html=True)
+
+
+# ---------- önbellekli veri ----------
+YENILEME_SN = 30  # fiyatlar 30 saniyede bir tazelenir; fonlar günde bir fiyatlandığı için saatte bir
+
+
+@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+def _gecmis_canli(tur, sembol, donem):
+    return veri.gecmis(tur, sembol, donem)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _gecmis_fon(tur, sembol, donem):
+    return veri.gecmis(tur, sembol, donem)
+
+
+def gecmis(tur, sembol, donem):
+    return (_gecmis_fon if tur == "TEFAS Fon" else _gecmis_canli)(tur, sembol, donem)
+
+
+@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+def _son_canli(tur, sembol):
+    return veri.son_fiyat(tur, sembol)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _son_fon(tur, sembol):
+    return veri.son_fiyat(tur, sembol)
+
+
+def son_fiyat(tur, sembol):
+    return (_son_fon if tur == "TEFAS Fon" else _son_canli)(tur, sembol)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def bist_temel(sembol):
+    return veri.bist_temel(sembol)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def analist(sembol):
+    return veri.bist_analist(sembol)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def haberler(arama):
+    return veri.google_haberler(arama)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fon_karsilastir(kodlar):
+    return veri.fon_karsilastir(list(kodlar))
+
+
+def tablo_oku(yol: Path, sutunlar: list[str], ornek: list[list] | None = None) -> pd.DataFrame:
+    if yol.exists():
+        try:
+            return pd.read_csv(yol)
+        except Exception:
+            pass
+    return pd.DataFrame(ornek or [], columns=sutunlar)
+
+
+def sayi(x, ondalik=2):
+    try:
+        return f"{float(x):,.{ondalik}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    except Exception:
+        return "—"
+
+
+def grafik(d: pd.DataFrame, baslik: str) -> go.Figure:
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.6, 0.2, 0.2],
+                        vertical_spacing=0.03, subplot_titles=(baslik, "RSI (14)", "MACD"))
+    if {"Open", "High", "Low"}.issubset(d.columns) and d["Open"].notna().any():
+        fig.add_trace(go.Candlestick(x=d.index, open=d["Open"], high=d["High"], low=d["Low"],
+                                     close=d["Close"], name="Fiyat"), row=1, col=1)
+    else:
+        fig.add_trace(go.Scatter(x=d.index, y=d["Close"], name="Fiyat", line=dict(width=2)), row=1, col=1)
+    for ad, renk in (("SMA20", "#f2a900"), ("SMA50", "#1f77b4"), ("SMA200", "#9467bd")):
+        if d[ad].notna().any():
+            fig.add_trace(go.Scatter(x=d.index, y=d[ad], name=ad, line=dict(width=1, color=renk)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["BB_Ust"], name="Bollinger üst",
+                             line=dict(width=1, dash="dot", color="gray")), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["BB_Alt"], name="Bollinger alt",
+                             line=dict(width=1, dash="dot", color="gray")), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["RSI"], name="RSI", line=dict(color="#d62728")), row=2, col=1)
+    fig.add_hline(y=70, line_dash="dash", line_color="gray", row=2, col=1)
+    fig.add_hline(y=30, line_dash="dash", line_color="gray", row=2, col=1)
+    fig.add_trace(go.Bar(x=d.index, y=d["MACD_Hist"], name="MACD hist", marker_color="#999"), row=3, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["MACD"], name="MACD", line=dict(color="#1f77b4")), row=3, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["MACD_Sinyal"], name="Sinyal", line=dict(color="#ff7f0e")), row=3, col=1)
+    fig.update_layout(height=720, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=40, b=10),
+                      legend=dict(orientation="h", y=1.08))
+    return fig
+
+
+def karar_kutusu(s: dict):
+    renk = {"ALINIR": "green", "ALINMAZ": "red", "NÖTR": "orange"}.get(s["karar"], "gray")
+    st.markdown(f"### Teknik görünüm: :{renk}[{s['karar']}]  (puan {s['puan']:+d})")
+    for p, metin in s.get("detay", []):
+        isaret = "🟢" if p > 0 else ("🔴" if p < 0 else "⚪")
+        st.write(f"{isaret} {metin}")
+    st.caption("Bu sonuç göstergelerin basit kurallarla yorumudur; tavsiye değildir, karar senindir.")
+
+
+# ---------- üst bar ----------
+st.title("📈 Borsa & Fon Analiz")
+sekme_piyasa, sekme_analiz, sekme_fon, sekme_portfoy, sekme_alarm, sekme_kaynak = st.tabs(
+    ["🌍 Piyasa", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"])
+
+with sekme_kaynak:
+    st.subheader("Veriler nereden geliyor?")
+    st.dataframe(pd.DataFrame(veri.KAYNAK_LISTESI, columns=["Veri", "Kaynak", "Adres", "Güncellik"]),
+                 width="stretch", hide_index=True,
+                 column_config={"Adres": st.column_config.LinkColumn("Adres")})
+    st.caption("Bu uygulama verileri bu kaynaklardan okur ve göstergeleri kendisi hesaplar. "
+               "Hiçbir veriyi değiştirmez, alım-satım yapmaz.")
+
+# ---------- Piyasa ----------
+with sekme_piyasa:
+    izleme = tablo_oku(IZLEME, ["Tür", "Sembol"], [
+        ["Döviz / Altın", "USD"], ["Döviz / Altın", "EUR"], ["Döviz / Altın", "gram-altin"],
+        ["Kripto (TL)", "BTCTRY"], ["BIST Hisse", "THYAO"], ["TEFAS Fon", "TTE"]])
+
+    @st.fragment(run_every=YENILEME_SN)
+    def piyasa_paneli():
+        st.caption(f"Her {YENILEME_SN} saniyede kendini yeniler. BIST ücretsiz veride ~15 dk gecikmeli, fonlar günlüktür.")
+        kolonlar = st.columns(3)
+        for i, satir in izleme.reset_index(drop=True).iterrows():
+            with kolonlar[i % 3]:
+                try:
+                    d = gecmis(satir["Tür"], satir["Sembol"], "1mo")
+                    fiyat = son_fiyat(satir["Tür"], satir["Sembol"])
+                    onceki = float(d["Close"].dropna().iloc[-2])
+                    st.metric(f"{satir['Sembol']}", sayi(fiyat, 4 if fiyat < 10 else 2),
+                              f"{(fiyat / onceki - 1) * 100:+.2f}%")
+                except Exception as e:
+                    st.metric(satir["Sembol"], "—", help=str(e))
+                st.caption(f"📡 {veri.kaynak(satir['Tür']).split(' · ')[0]}")
+
+    piyasa_paneli()
+    with st.expander("İzleme listesini düzenle"):
+        yeni = st.data_editor(izleme, num_rows="dynamic", width="stretch", key="izleme_ed",
+                              column_config={"Tür": st.column_config.SelectboxColumn(options=veri.TURLER, required=True)})
+        if st.button("İzleme listesini kaydet"):
+            yeni.dropna().to_csv(IZLEME, index=False)
+            st.success("Kaydedildi.")
+            st.rerun()
+
+# ---------- Analiz ----------
+with sekme_analiz:
+    k1, k2, k3 = st.columns([1.2, 1.2, 1])
+    tur = k1.selectbox("Piyasa", veri.TURLER)
+    sembol = k2.text_input("Sembol", veri.ORNEK[tur], help=veri.IPUCU[tur])
+    donem_ad = k3.selectbox("Dönem", list(DONEMLER), index=3)
+    if sembol:
+        try:
+            with st.spinner("Veri çekiliyor…"):
+                d = analiz.gostergeler(gecmis(tur, sembol, DONEMLER[donem_ad]))
+            s = analiz.sinyal(d)
+            sol, sag = st.columns([3, 1])
+            with sol:
+                st.plotly_chart(grafik(d, f"{sembol.upper()} – {tur}"), width="stretch")
+                kullanilan = d.attrs.get("kaynak", veri.kaynak(tur))
+                st.caption(f"📡 Kaynak: {kullanilan} · Son veri: {d.index[-1]:%d.%m.%Y %H:%M} · "
+                           "Göstergeler (ortalamalar, RSI, MACD, Bollinger) bu uygulamada hesaplanır.")
+                if d.attrs.get("yedek"):
+                    st.warning("Ana veri kaynağına ulaşılamadı; şu an YEDEK kaynaktan (Yahoo Finance) gösteriliyor.")
+                uyari = veri.tazelik(tur, d)
+                if uyari:
+                    st.warning(uyari)
+            with sag:
+                karar_kutusu(s)
+                st.divider()
+                c = d["Close"]
+                for ad, gun in (("1 hafta", 5), ("1 ay", 21), ("3 ay", 63), ("1 yıl", 252)):
+                    g = analiz.getiri(c, gun)
+                    st.write(f"**{ad}:** {'—' if g is None else f'{g:+.1f}%'}")
+                for ad, deger in analiz.risk_ozet(c).items():
+                    st.write(f"**{ad}:** {deger}")
+
+            if tur == "BIST Hisse":
+                st.subheader("Temel analiz")
+                try:
+                    tm = bist_temel(sembol)
+                    cols = st.columns(4)
+                    for i, (ad, deger) in enumerate(tm.items()):
+                        cols[i % 4].metric(ad, sayi(deger, 2) if deger is not None else "—")
+                except Exception as e:
+                    st.info(f"Temel veriler alınamadı: {e}")
+                st.caption(f"📡 Kaynak: {veri.KAYNAK_TEMEL}")
+                with st.expander("Çeyreklik gelir tablosu"):
+                    try:
+                        st.dataframe(veri.bist_gelir_tablosu(sembol), width="stretch")
+                    except Exception as e:
+                        st.info(f"Gelir tablosu alınamadı: {e}")
+                    st.caption(f"📡 Kaynak: {veri.KAYNAK_GELIR}")
+                with st.expander("Analist görüşleri"):
+                    try:
+                        an = analist(sembol)
+                        tv = an.get("tavsiye") or {}
+                        if tv:
+                            a1, a2, a3 = st.columns(3)
+                            a1.metric("Tavsiye", str(tv.get("recommendation", "—")))
+                            a2.metric("Hedef fiyat", sayi(tv.get("target_price")))
+                            a3.metric("Potansiyel %", sayi(tv.get("upside_potential"), 1))
+                        oz = an.get("ozet") or {}
+                        if oz:
+                            st.write("Analist dağılımı: " + ", ".join(
+                                f"{ad} {oz.get(k, 0)}" for k, ad in (("strongBuy", "Güçlü al"), ("buy", "Al"),
+                                                                     ("hold", "Tut"), ("sell", "Sat"), ("strongSell", "Güçlü sat"))))
+                        if not tv and not oz:
+                            st.info("Analist verisi bulunamadı.")
+                    except Exception as e:
+                        st.info(f"Analist verisi alınamadı: {e}")
+                    st.caption(f"📡 Kaynak: {veri.KAYNAK_ANALIST}")
+                with st.expander("KAP bildirimleri"):
+                    try:
+                        kap = veri.bist_haberler(sembol)
+                        st.dataframe(kap, width="stretch", hide_index=True,
+                                     column_config={"URL": st.column_config.LinkColumn("Bağlantı", display_text="KAP'ta aç")})
+                    except Exception as e:
+                        st.info(f"Bildirimler alınamadı: {e}")
+                    st.caption(f"📡 Kaynak: {veri.KAYNAK_KAP}")
+
+                st.subheader("💬 Yorumlar ve haberler")
+                st.caption("Biz yorum yazmıyoruz; başkalarının bu hisse hakkında yazdıklarını, nerede ve ne zaman "
+                           "yazıldığıyla birlikte gösteriyoruz.")
+                try:
+                    hb = haberler(f"{sembol.upper()} hisse")
+                    if hb.empty:
+                        st.info("Bu hisse için yazı bulunamadı.")
+                    else:
+                        sadece = st.toggle("Sadece resmî ve tanınmış haber kuruluşlarını göster", value=True)
+                        if sadece:
+                            gizlenen = int((hb["Güven"] == "⚠️ Doğrulanmamış site").sum())
+                            hb = hb[hb["Güven"] != "⚠️ Doğrulanmamış site"]
+                            if gizlenen:
+                                st.caption(f"{gizlenen} yazı doğrulanmamış sitelerden geldiği için gizlendi.")
+                        hb["Zaman"] = pd.to_datetime(hb["Zaman"]).dt.strftime("%d.%m.%Y %H:%M")
+                        st.dataframe(hb, width="stretch", hide_index=True,
+                                     column_config={"Bağlantı": st.column_config.LinkColumn("Bağlantı", display_text="Yazıyı aç")})
+                except Exception as e:
+                    st.info(f"Yazılar alınamadı: {e}")
+                st.caption(f"📡 Kaynak: {veri.KAYNAK_HABER}. Güven sütunu: ✅ resmî kurum, 🟢 tanınmış haber "
+                           "kuruluşu, ⚠️ listemizde olmayan site (yanlış demek değildir, kontrol edilmemiştir).")
+                st.markdown("**Yatırımcı yorum sayfaları** (tarayıcıda açılır):")
+                st.markdown("  ·  ".join(f"[{ad}]({url})" for ad, url in veri.yorum_sayfalari(sembol)))
+                st.caption("Investing.com, X ve Ekşi yorumları uygulamanın içine çekilmez: bu sitelerin herkese açık "
+                           "veri servisi yok ve otomatik toplamayı kullanım şartlarıyla yasaklıyorlar. Bu yüzden "
+                           "bağlantıyla kendi sayfalarında açılır.")
+            if tur == "TEFAS Fon":
+                with st.expander("Fon bilgileri"):
+                    try:
+                        st.json(veri.fon_bilgi(sembol))
+                    except Exception as e:
+                        st.info(f"Fon bilgisi alınamadı: {e}")
+                    st.caption(f"📡 Kaynak: {veri.kaynak('TEFAS Fon')}")
+        except Exception as e:
+            st.error(f"Veri alınamadı: {e}")
+
+# ---------- Fon karşılaştırma ----------
+with sekme_fon:
+    kod_metni = st.text_input("Karşılaştırılacak fon kodları (virgülle, en fazla 10)", "TTE, AAK, YAF")
+    kodlar = tuple(k.strip().upper() for k in kod_metni.split(",") if k.strip())
+    if kodlar:
+        try:
+            with st.spinner("Fonlar karşılaştırılıyor…"):
+                sonuc = fon_karsilastir(kodlar)
+            tablo = pd.DataFrame(sonuc.get("funds", []))
+            istenen = ["fund_code", "name", "category", "risk_value", "price", "return_1m", "return_3m",
+                       "return_6m", "return_ytd", "return_1y", "return_3y", "fund_size", "investor_count"]
+            tablo = tablo[[c for c in istenen if c in tablo.columns]]
+            st.dataframe(tablo.rename(columns={
+                "fund_code": "Kod", "name": "Ad", "category": "Kategori", "risk_value": "Risk (1-7)",
+                "price": "Fiyat", "return_1m": "1A %", "return_3m": "3A %", "return_6m": "6A %",
+                "return_ytd": "YB %", "return_1y": "1Y %", "return_3y": "3Y %", "fund_size": "Büyüklük",
+                "investor_count": "Yatırımcı"}), width="stretch", hide_index=True)
+        except Exception as e:
+            st.error(f"Karşılaştırma alınamadı: {e}")
+        st.caption(f"📡 Kaynak: {veri.kaynak('TEFAS Fon')} · Oynaklık ve en büyük düşüş bu uygulamada hesaplanır.")
+
+        donem_ad2 = st.selectbox("Grafik dönemi", list(DONEMLER), index=3, key="fon_donem")
+        fig = go.Figure()
+        ozet = []
+        for kod in kodlar:
+            try:
+                c = gecmis("TEFAS Fon", kod, DONEMLER[donem_ad2])["Close"].dropna()
+                fig.add_trace(go.Scatter(x=c.index, y=(c / c.iloc[0] - 1) * 100, name=kod))
+                ozet.append({"Kod": kod, **analiz.risk_ozet(c),
+                             "Dönem getirisi %": round(float(c.iloc[-1] / c.iloc[0] - 1) * 100, 1)})
+            except Exception as e:
+                st.warning(f"{kod}: {e}")
+        fig.update_layout(height=450, yaxis_title="Getiri %", margin=dict(l=10, r=10, t=30, b=10))
+        st.plotly_chart(fig, width="stretch")
+        if ozet:
+            st.dataframe(pd.DataFrame(ozet), width="stretch", hide_index=True)
+
+# ---------- Portföy ----------
+with sekme_portfoy:
+    st.caption("Elindeki varlıkları gir; değerler güncel fiyatla hesaplanır. Kayıt bu bilgisayarda kalır.")
+    pf = tablo_oku(PORTFOY, ["Tür", "Sembol", "Adet", "Maliyet (birim)"])
+    pf = st.data_editor(pf, num_rows="dynamic", width="stretch", key="pf_ed",
+                        column_config={"Tür": st.column_config.SelectboxColumn(options=veri.TURLER, required=True),
+                                       "Adet": st.column_config.NumberColumn(min_value=0.0, format="%.4f"),
+                                       "Maliyet (birim)": st.column_config.NumberColumn(min_value=0.0, format="%.4f")})
+    if st.button("Portföyü kaydet"):
+        pf.dropna(subset=["Tür", "Sembol"]).to_csv(PORTFOY, index=False)
+        st.success("Kaydedildi.")
+    satirlar = []
+    for _, r in pf.dropna(subset=["Tür", "Sembol"]).iterrows():
+        try:
+            fiyat = son_fiyat(r["Tür"], r["Sembol"])
+            adet = float(r["Adet"] or 0)
+            maliyet = float(r["Maliyet (birim)"] or 0)
+            deger = fiyat * adet
+            kz = deger - maliyet * adet
+            satirlar.append({"Sembol": r["Sembol"], "Tür": r["Tür"], "Güncel fiyat": fiyat, "Değer": deger,
+                             "K/Z": kz, "K/Z %": (fiyat / maliyet - 1) * 100 if maliyet else None})
+        except Exception as e:
+            satirlar.append({"Sembol": r["Sembol"], "Tür": r["Tür"], "Güncel fiyat": None, "Değer": None,
+                             "K/Z": None, "K/Z %": None})
+            st.warning(f"{r['Sembol']}: {e}")
+    if satirlar:
+        sonuc = pd.DataFrame(satirlar)
+        toplam = sonuc["Değer"].sum(skipna=True)
+        toplam_kz = sonuc["K/Z"].sum(skipna=True)
+        a, b = st.columns(2)
+        a.metric("Toplam değer (TL, yurt dışı kendi para biriminde)", sayi(toplam))
+        b.metric("Toplam kâr/zarar", sayi(toplam_kz))
+        sonuc["Kaynak"] = sonuc["Tür"].map(lambda t: veri.kaynak(t).split(" · ")[0])
+        st.dataframe(sonuc.round(2), width="stretch", hide_index=True)
+        dagilim = sonuc.dropna(subset=["Değer"])
+        if not dagilim.empty:
+            st.plotly_chart(go.Figure(go.Pie(labels=dagilim["Sembol"], values=dagilim["Değer"], hole=0.4)),
+                            width="stretch")
+
+# ---------- Alarmlar ----------
+with sekme_alarm:
+    st.caption(f"Uygulama açıkken {YENILEME_SN} saniyede bir kontrol edilir. Koşul sağlanınca burada kırmızı görünür.")
+    al = tablo_oku(ALARM, ["Tür", "Sembol", "Koşul", "Fiyat"])
+    al = st.data_editor(al, num_rows="dynamic", width="stretch", key="al_ed",
+                        column_config={"Tür": st.column_config.SelectboxColumn(options=veri.TURLER, required=True),
+                                       "Koşul": st.column_config.SelectboxColumn(options=["üstüne çıkarsa", "altına inerse"], required=True),
+                                       "Fiyat": st.column_config.NumberColumn(min_value=0.0)})
+    if st.button("Alarmları kaydet"):
+        al.dropna().to_csv(ALARM, index=False)
+        st.success("Kaydedildi.")
+
+    @st.fragment(run_every=YENILEME_SN)
+    def alarm_kontrol():
+        for _, r in al.dropna().iterrows():
+            try:
+                f = son_fiyat(r["Tür"], r["Sembol"])
+                tetik = f > r["Fiyat"] if r["Koşul"] == "üstüne çıkarsa" else f < r["Fiyat"]
+                metin = f"{r['Sembol']}: {sayi(f)} ({r['Koşul']} {sayi(r['Fiyat'])})"
+                (st.error if tetik else st.write)(("🔔 TETİKLENDİ – " if tetik else "⏳ ") + metin)
+            except Exception as e:
+                st.warning(f"{r['Sembol']}: {e}")
+
+    alarm_kontrol()

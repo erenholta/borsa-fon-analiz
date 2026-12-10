@@ -1,0 +1,48 @@
+# 📈 Borsa & Fon Analiz
+
+Borsa İstanbul hisseleri, TEFAS yatırım fonları, döviz/altın, kripto ve yurt dışı hisseler için **kişisel analiz uygulaması**.
+Alım-satım yapmaz; veriyi toplar, teknik göstergeleri hesaplar ve her bilginin **nereden geldiğini** gösterir.
+
+> A personal market-analysis app for Turkish stocks (BIST), mutual funds (TEFAS), FX/gold, crypto and global equities.
+> Live prices refreshed every 30 s, rule-based technical outlook with explanations, fund comparison, portfolio tracking,
+> price alerts, curated news with source-reliability labels, and full data-provenance on every screen.
+
+## Özellikler
+| Sekme | Ne yapar |
+|---|---|
+| 🌍 Piyasa | İzleme listesi; fiyatlar 30 saniyede bir tazelenir |
+| 🔎 Analiz | Mum grafik, 20/50/200 günlük ortalama, Bollinger, RSI, MACD; **ALINIR / ALINMAZ / NÖTR** teknik görünüm ve her kuralın gerekçesi; getiri, oynaklık, en büyük düşüş |
+| 🏢 Temel analiz (BIST) | F/K, PD/DD, piyasa değeri, çeyreklik gelir tablosu, analist hedef fiyatı, KAP bildirimleri |
+| 💬 Yorumlar ve haberler | Hisse hakkında yazılanlar: **ne zaman, nerede** yazıldığı ve kaynağın güvenilirlik etiketi (✅ resmî · 🟢 tanınmış · ⚠️ doğrulanmamış) |
+| 📊 Fon Karşılaştır | 10 fona kadar getiri, risk, büyüklük ve normalize getiri grafiği |
+| 💼 Portföy | Güncel değer, kâr/zarar, dağılım |
+| 🔔 Alarmlar | "Fiyat X'in üstüne çıkarsa / altına inerse" |
+| 📡 Veri Kaynakları | Hangi verinin hangi kaynaktan, ne gecikmeyle geldiği |
+
+## Mimari
+```
+app.py      → arayüz (sekme ekranları, önbellek, 30 sn yenileme)
+veri.py     → veri katmanı: kaynak seçimi, tekrar deneme, yedek kaynak, tazelik kontrolü, kaynak etiketleme
+analiz.py   → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanlı sinyal motoru
+```
+- **Güvenilirlik:** her istek tekrar denenir; ana kaynak düşerse yedek kaynağa geçilir ve ekranda belirtilir;
+  eski/bozuk veri uyarı verir; hatalar `kayitlar/hata.log`'a yazılır.
+- **Güvenlik:** sabit sürümlü bağımlılıklar, izole sanal ortam, varsayılan olarak yalnız yerel erişim,
+  kullanım istatistiği kapalı, `guvenlik_kontrol.bat` ile pip-audit + Windows Defender taraması.
+
+**Teknolojiler:** Python · pandas · NumPy · Plotly · borsapy · yfinance · Streamlit
+
+## Çalıştırma (Windows)
+1. Python 3.11+ kur ("Add python.exe to PATH" işaretli).
+2. `baslat.bat` → ilk açılışta izole ortam kurulur, uygulama `http://localhost:8501`'de açılır.
+3. Telefon: `baslat_telefon.bat` ile başlat, aynı Wi-Fi'den `http://BILGISAYAR-IP:8501` aç, "Ana ekrana ekle".
+
+## Veri kaynakları
+TradingView (BIST, ~15 dk gecikmeli) · İş Yatırım (oranlar, finansal tablolar) · KAP (bildirimler) ·
+hedeffiyat.com.tr · TEFAS · doviz.com / canlidoviz · BtcTurk · Yahoo Finance (yurt dışı + yedek) · Google Haberler.
+
+> Teknik görünüm göstergelerin basit kurallarla yorumudur; yatırım tavsiyesi değildir.
+
+## Lisans
+© 2026 erenholta – **Tüm hakları saklıdır.** Kod yalnızca incelenmek için yayımlanmıştır; izinsiz kullanılamaz,
+kopyalanamaz ve dağıtılamaz. Ayrıntı: [LICENSE](LICENSE).
