@@ -441,3 +441,11 @@ def politika_faizi() -> float | None:
 
 
 KAYNAK_LISTESI.append(("Politika faizi (mevduat karşılaştırması)", "TCMB", "https://www.tcmb.gov.tr", "Karar günlerinde"))
+
+
+def endeks_uyeleri(kod: str) -> list[str]:
+    import borsapy as bp
+
+    if kod == "XU030":
+        return populer_hisseler()[0]
+    return sorted(_dene(f"{kod} üyeleri", lambda: list(bp.Index(kod).component_symbols), 1))

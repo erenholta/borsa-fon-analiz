@@ -303,3 +303,41 @@ def yonlendirme(gunluk: pd.DataFrame, karne: pd.DataFrame | None, gun_ici: pd.Da
     if uyarilar:
         satirlar.append(("Dikkat", "⚠️ " + " ".join(uyarilar)))
     return {"satirlar": satirlar}
+
+
+def firsat_taramasi(veriler: dict[str, pd.DataFrame], en_az_sinyal: int = 30, en_az_avantaj: float = 5.0) -> dict:
+    """Şu an ALINIR diyen hisselerden, bu sinyalin geçmişte en çok tuttuklarını kısa/uzun vade diye sıralar.
+
+    'Tutma oranı': geçmişte ALINIR denen günlerden N iş günü sonra fiyatın yükseldiği günlerin yüzdesi.
+    Sadece rastgele bir günde almaktan en az `en_az_avantaj` puan iyi olanlar listelenir.
+    """
+    kisa, uzun = [], []
+    for sembol, df in veriler.items():
+        try:
+            d = gostergeler(df)
+            if len(d) < 300:
+                continue
+            simdi = sinyal(d)
+            if simdi["karar"] != "ALINIR":
+                continue
+            k = sinyal_karnesi(d, (5, 10, 20, 60, 120))
+            k = k[(k["Sinyal"] == "ALINIR") & (k["Sinyal günü"] >= en_az_sinyal)].copy()
+            if k.empty:
+                continue
+            k["gun"] = k["Sonraki"].str.split().str[0].astype(int)
+            k["Avantaj"] = k["Tutma oranı %"] - k["Rastgele günde yükselme %"]
+            for hedef, gunler in ((kisa, (5, 10, 20)), (uzun, (60, 120))):
+                parca = k[k["gun"].isin(gunler) & (k["Avantaj"] >= en_az_avantaj)]
+                if parca.empty:
+                    continue
+                r = parca.sort_values(["Tutma oranı %", "Avantaj"], ascending=False).iloc[0]
+                hedef.append({
+                    "Hisse": sembol, "Son fiyat": round(float(d["Close"].iloc[-1]), 2),
+                    "Geçmişte tutma %": r["Tutma oranı %"], "Rastgele gün %": r["Rastgele günde yükselme %"],
+                    "Ortalama getiri %": r["Ortalama getiri %"], "Bekleme": UFUK_ADI.get(int(r["gun"]), r["Sonraki"]),
+                    "Geçmiş sinyal günü": int(r["Sinyal günü"]),
+                })
+        except Exception:
+            continue
+    sirala = lambda x: pd.DataFrame(x).sort_values("Geçmişte tutma %", ascending=False).reset_index(drop=True) if x else pd.DataFrame()
+    return {"kisa": sirala(kisa), "uzun": sirala(uzun)}

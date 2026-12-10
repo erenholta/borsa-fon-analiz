@@ -400,7 +400,41 @@ if sayfa == "🌍 Piyasa":
             st.rerun()
 
 # ---------- Analiz ----------
+@st.cache_data(ttl=3600, show_spinner=False)
+def firsat_taramasi(endeks):
+    uyeler = veri.endeks_uyeleri(endeks)
+    veriler = veri.toplu_gecmis(uyeler, "5y")
+    sonuc = analiz.firsat_taramasi(veriler)
+    sonuc["taranan"] = len(veriler)
+    sonuc["zaman"] = pd.Timestamp.now().strftime("%d.%m.%Y %H:%M")
+    return sonuc
+
+
 if sayfa == "🔎 Analiz":
+    if st.toggle("🏆 Fırsat taraması – şu an ALINIR diyen ve bu sinyalin geçmişte en çok tuttuğu hisseler",
+                 key="firsat_ac"):
+        evren = st.radio("Taranacak hisseler", ["BIST 30 (hızlı)", "BIST 100 (1-2 dk sürebilir)"], horizontal=True)
+        try:
+            with st.spinner("Hisseler taranıyor… (sonuç 1 saat saklanır)"):
+                ft = firsat_taramasi("XU030" if evren.startswith("BIST 30") else "XU100")
+            k1_, k2_ = st.columns(2)
+            for kolon, ad, anahtar in ((k1_, "⚡ Kısa vade (1 hafta – 1 ay)", "kisa"), (k2_, "🌱 Uzun vade (3 – 6 ay)", "uzun")):
+                with kolon:
+                    st.markdown(f"#### {ad}")
+                    tb = ft[anahtar]
+                    if tb.empty:
+                        st.info("Şu an bu şartları sağlayan hisse yok. Bu da bir bilgidir: kurallar şu an güçlü bir fırsat görmüyor.")
+                    else:
+                        st.dataframe(tb.head(10), width="stretch", hide_index=True)
+            st.caption(f"{ft['taranan']} hisse tarandı · {ft['zaman']} · 📡 Kaynak: {veri.kaynak('BIST Hisse').split(' · ')[0]}, "
+                       "son 5 yıl günlük veri.")
+            st.warning("**%99 kâr ihtimali diye bir şey yoktur.** 'Geçmişte tutma %' = bu hissede ALINIR denen günlerden "
+                       "o süre sonra fiyatın yükseldiği günlerin oranı. Sadece rastgele bir günde almaktan en az 5 puan iyi "
+                       "olanlar listelenir; çünkü sürekli yükselen bir hissede rastgele gün de %90 tutabilir. "
+                       "Geçmiş, geleceğin garantisi değildir; işlem masrafı dahil değildir; karar senindir.")
+        except Exception as e:
+            st.error(f"Tarama yapılamadı: {e}")
+        st.divider()
     k1, k2, k3 = st.columns([1.2, 1.2, 1])
     tur = k1.selectbox("Piyasa", veri.TURLER)
     sembol = sembol_sec(tur, k2, "analiz")
