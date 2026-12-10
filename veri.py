@@ -103,8 +103,9 @@ def gecmis(tur: str, sembol: str, donem: str = "1y", aralik: str = "1d") -> pd.D
                              "Yahoo Finance (YEDEK kaynak)", yedek=True)
     if tur == "TEFAS Fon":
         gun_ici = aralik != "1d"
-        df = _etiketle(_dene(f"TEFAS {s}", lambda: _duzelt(bp.Fund(s).history(period="1mo" if gun_ici else donem))),
-                       "TEFAS")
+        import tefas
+
+        df = _etiketle(_dene(f"TEFAS {s}", lambda: _duzelt(tefas.gecmis(s, "1mo" if gun_ici else donem))), "TEFAS")
         if gun_ici:
             df.attrs["not"] = "Fonlar günde bir fiyatlandığı için saatlik/günlük görünüm yerine son 1 ay gösteriliyor."
         return df
@@ -142,7 +143,9 @@ def son_fiyat(tur: str, sembol: str) -> float:
         elif tur == "Kripto (TL)":
             fiyat = float(_dene("anlık kripto", lambda: bp.Crypto(s.upper()).current["last"], 1))
         elif tur == "TEFAS Fon":
-            fiyat = float(_dene("anlık fon", lambda: bp.Fund(s.upper()).info["price"], 1))
+            import tefas
+
+            fiyat = float(_dene("anlık fon", lambda: tefas.bilgi(s)["price"], 1))
     except Exception:
         fiyat = None
     if fiyat is None or not (fiyat > 0):
@@ -199,15 +202,15 @@ def bist_haberler(sembol: str):
 
 
 def fon_bilgi(kod: str) -> dict:
-    import borsapy as bp
+    import tefas
 
-    return dict(bp.Fund(kod.strip().upper()).info)
+    return _dene(f"TEFAS bilgi {kod}", lambda: tefas.bilgi(kod))
 
 
 def fon_karsilastir(kodlar: list[str]) -> dict:
-    import borsapy as bp
+    import tefas
 
-    return bp.compare_funds([k.strip().upper() for k in kodlar if k.strip()][:10])
+    return tefas.karsilastir([k.strip().upper() for k in kodlar if k.strip()][:10])
 
 
 # ---------- veri kaynakları (her ekranda gösterilir) ----------
@@ -360,20 +363,18 @@ def populer_hisseler() -> tuple[list[str], str]:
 
 
 def populer_fonlar(adet: int = 25) -> pd.DataFrame:
-    """En çok yatırımcısı olan TEFAS yatırım fonları (yatırımcı sayısı yoksa 1 yıllık getiriye göre)."""
-    import borsapy as bp
+    """Son 1 yılda en çok kazandıran TEFAS yatırım fonları.
 
-    df = _dene("TEFAS fon listesi", lambda: bp.screen_funds(fund_type="YAT", limit=300))
+    TEFAS'ın yeni sistemi toplu listede yatırımcı sayısı vermiyor; bu yüzden sıralama 1 yıllık getiriye göre.
+    """
+    import tefas
+
+    df = _dene("TEFAS fon listesi", lambda: tefas.tum_getiriler("YAT"))
     if df is None or df.empty:
         raise ValueError("TEFAS fon listesi alınamadı.")
-    for sutun in ("investor_count", "investors", "yatirimci_sayisi"):
-        if sutun in df.columns:
-            df = df.sort_values(sutun, ascending=False)
-            df.attrs["siralama"] = "yatırımcı sayısına göre"
-            break
-    else:
-        df.attrs["siralama"] = "1 yıllık getiriye göre (yatırımcı sayısı verisi yok)"
-    return df.head(adet).reset_index(drop=True)
+    df = df.dropna(subset=["return_1y"]).sort_values("return_1y", ascending=False).head(adet).reset_index(drop=True)
+    df.attrs["siralama"] = "son 1 yılda en çok kazandıran fonlar"
+    return df
 
 
 def toplu_gecmis(semboller: list[str], donem: str = "1y") -> dict[str, pd.DataFrame]:
@@ -410,6 +411,6 @@ def tum_hisseler() -> pd.DataFrame:
 
 
 def fon_ara(sorgu: str, adet: int = 30) -> list[dict]:
-    import borsapy as bp
+    import tefas
 
-    return _dene("TEFAS fon arama", lambda: bp.search_funds(sorgu, limit=adet))
+    return _dene("TEFAS fon arama", lambda: tefas.ara(sorgu, adet))
