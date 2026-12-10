@@ -319,10 +319,25 @@ import time as _zaman
 
 _BASLANGIC = _zaman.perf_counter()
 st.title("📈 Borsa & Fon Analiz")
-SAYFALAR = ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"]
-sayfa = st.segmented_control("Sayfa", SAYFALAR, default="🌍 Piyasa", label_visibility="collapsed", key="sayfa") \
-    or "🌍 Piyasa"
+SAYFALAR = ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar",
+            "🧪 Doğruluk", "📡 Veri Kaynakları"]
+
+
+def _sayfa_koru():
+    # Seçili düğmeye tekrar basılınca seçim kalkıyordu; önceki sayfada kal.
+    if st.session_state.get("sayfa") is None:
+        st.session_state["sayfa"] = st.session_state.get("_son_sayfa", "🌍 Piyasa")
+
+
+if "sayfa" not in st.session_state:
+    st.session_state["sayfa"] = "🌍 Piyasa"
+sayfa = st.segmented_control("Sayfa", SAYFALAR, label_visibility="collapsed", key="sayfa",
+                             on_change=_sayfa_koru) or st.session_state.get("_son_sayfa", "🌍 Piyasa")
+st.session_state["_son_sayfa"] = sayfa
 _bekci_yeri = st.container()  # alarm uyarısı her sayfada en üstte görünsün
+# Her sayfanın içeriği kendi anahtarlı kutusunda: sayfa değişince eski sayfa anında kalkar, yeni sayfa boş zeminde yüklenir.
+_govde = st.container(key=f"govde_{SAYFALAR.index(sayfa)}")
+_govde.__enter__()
 with st.sidebar:
     st.markdown("### ⚙️")
     if st.button("🔄 Verileri şimdi yenile", help="Önbelleği temizler ve her şeyi kaynaklardan yeniden çeker."):
@@ -367,6 +382,94 @@ if sayfa == "⭐ Popüler":
         st.caption(f"📡 Kaynak: {kaynak_metni} · Görünümler bu uygulamada hesaplanır.")
     except Exception as e:
         st.error(f"Popüler liste alınamadı: {e}")
+
+@st.cache_data(ttl=120, show_spinner=False)
+def dogruluk_testi(kontroller):
+    """Her kontrolü AYNI ANDA çalıştırır: bizim değer ↔ bağımsız kaynak."""
+    TOL = {"BIST Hisse": 1.0, "Döviz / Altın": 0.5, "Kripto (TL)": 1.0, "TEFAS Fon": 0.1}
+
+    def fiyat_kontrol(tur, sm):
+        biz = veri.son_fiyat(tur, sm)
+        ref, ref_kaynak = veri.referans_fiyat(tur, sm)
+        tol = 1.5 if sm == "gram-altin" else TOL.get(tur, 1.0)
+        f = analiz.fark_yuzde(biz, ref)
+        return [{"Varlık": sm, "Ölçüm": "Fiyat", "Bizim": biz, "Bizim kaynak": veri.kaynak(tur).split(" · ")[0],
+                 "Referans": ref, "Referans kaynak": ref_kaynak, "Fark %": f, "Durum": analiz.durum_etiketi(f, tol)}]
+
+    def gosterge_kontrol(sm):
+        g = analiz.gostergeler(veri.gecmis("BIST Hisse", sm, "2y", "1d")).iloc[-1]
+        tv = veri.tv_gostergeler(sm)
+        satir = []
+        for ad, bizim_ad, tol in (("RSI (14)", "RSI", 3.0), ("SMA20", "SMA20", 0.5), ("SMA50", "SMA50", 0.5),
+                                  ("SMA200", "SMA200", 0.5), ("MACD", "MACD", 10.0)):
+            f = analiz.fark_yuzde(g[bizim_ad], tv.get(ad))
+            satir.append({"Varlık": sm, "Ölçüm": ad, "Bizim": g[bizim_ad], "Bizim kaynak": "Bu uygulamanın hesabı",
+                          "Referans": tv.get(ad), "Referans kaynak": "TradingView'in kendi hesabı",
+                          "Fark %": f, "Durum": analiz.durum_etiketi(f, tol)})
+        return satir
+
+    isler = {}
+    for tur, sm in kontroller:
+        isler[("f", tur, sm)] = (lambda t=tur, x=sm: fiyat_kontrol(t, x))
+        if tur == "BIST Hisse":
+            isler[("g", tur, sm)] = (lambda x=sm: gosterge_kontrol(x))
+    satirlar = []
+    for (tip, tur, sm), sonuc in veri.paralel(isler).items():
+        if isinstance(sonuc, Exception):
+            satirlar.append({"Varlık": sm, "Ölçüm": "Fiyat" if tip == "f" else "Göstergeler", "Bizim": None,
+                             "Bizim kaynak": "", "Referans": None, "Referans kaynak": "", "Fark %": None,
+                             "Durum": f"⚪ Karşılaştırılamadı: {str(sonuc)[:60]}"})
+        else:
+            satirlar.extend(sonuc)
+    return pd.DataFrame(satirlar), pd.Timestamp.now().strftime("%d.%m.%Y %H:%M:%S")
+
+
+if sayfa == "🧪 Doğruluk":
+    st.subheader("🧪 Doğruluk testi – bizim verilerimiz bağımsız kaynaklarla tutuyor mu?")
+    st.caption("Fiyatlar Yahoo Finance ile, hesapladığımız göstergeler TradingView'in kendi hesaplarıyla karşılaştırılır. "
+               "Kaynaklar farklı gecikmelerle güncellendiği için küçük farklar normaldir.")
+    VARSAYILAN = [("BIST Hisse", "THYAO"), ("BIST Hisse", "GARAN"), ("BIST Hisse", "ASELS"), ("BIST Hisse", "ENERY"),
+                  ("BIST Hisse", "AHGAZ"), ("Döviz / Altın", "USD"), ("Döviz / Altın", "EUR"),
+                  ("Döviz / Altın", "gram-altin"), ("Kripto (TL)", "BTCTRY"), ("TEFAS Fon", "TTE")]
+    ek = st.text_input("Eklemek istediğin BIST hisseleri (virgülle)", "", key="dogruluk_ek")
+    kontroller = VARSAYILAN + [("BIST Hisse", k.strip().upper()) for k in ek.split(",") if k.strip()]
+    if st.button("🧪 Testi çalıştır", type="primary") or st.session_state.get("_dogruluk_calisti"):
+        st.session_state["_dogruluk_calisti"] = True
+        with st.spinner(f"{len(kontroller)} varlık kontrol ediliyor…"):
+            tablo, zaman = dogruluk_testi(tuple(kontroller))
+        sayilan = tablo[~tablo["Durum"].str.startswith("⚪")]
+        dogru = int(sayilan["Durum"].str.startswith("✅").sum())
+        kucuk = int(sayilan["Durum"].str.startswith("🟡").sum())
+        buyuk = int(sayilan["Durum"].str.startswith("🔴").sum())
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Doğruluk puanı", f"%{dogru / max(len(sayilan), 1) * 100:.0f}", help="Tolerans içindeki kontrollerin oranı")
+        m2.metric("✅ Doğru", dogru)
+        m3.metric("🟡 Küçük fark", kucuk)
+        m4.metric("🔴 Büyük fark", buyuk)
+        st.dataframe(tablo.round(4), width="stretch", hide_index=True)
+        st.caption(f"Test zamanı: {zaman}. Tolerans: BIST fiyatı %1, döviz %0,5, gram altın %1,5 (hesaplama ve makas farkı), "
+                   "kripto %1, fon %0,1; RSI %3, ortalamalar %0,5, MACD %10 (küçük sayılarda oransal fark büyür). "
+                   "Fiyat farkının olağan sebebi kaynakların farklı dakikalarda güncellenmesidir.")
+    st.divider()
+    st.subheader("📊 Rakiplerle karşılaştırma (ekip değerlendirmesi)")
+    st.dataframe(pd.DataFrame([
+        ["Grafik ve teknik göstergeler", "✅", "✅ (çok daha gelişmiş)", "✅", "◐"],
+        ["Gecikmesiz BIST fiyatı (ücretsiz)", "❌ ~15 dk", "❌ gecikmeli", "❌ gecikmeli", "❌"],
+        ["TEFAS fon karşılaştırma", "✅", "❌", "◐", "✅"],
+        ["Bilanço ve temel analiz", "◐ oranlar + gelir tablosu", "◐", "✅", "✅ (en kapsamlı)"],
+        ["KAP bildirimleri", "✅", "❌", "❌", "?"],
+        ["Yatırımcı yorumları", "❌ sadece bağlantı", "✅ fikirler", "✅", "❌"],
+        ["Sinyallerin geçmiş başarısı (karne)", "✅ otomatik", "◐ kendin kodlarsan", "❌", "❌"],
+        ["Her verinin kaynağını gösterme", "✅", "◐", "❌", "◐"],
+        ["Haber kaynağı güven etiketi", "✅", "❌", "❌", "❌"],
+        ["Portföy karnesi (BIST100/dolar/altın/mevduat)", "✅", "❌", "◐", "?"],
+        ["Telefona bildirim", "❌ sadece bilgisayar", "✅", "✅", "?"],
+        ["Mobil uygulama", "◐ Wi-Fi'de tarayıcı", "✅", "✅", "✅"],
+        ["Verin sadece sende kalır", "✅", "❌ hesap gerekir", "❌ hesap gerekir", "❌ hesap gerekir"],
+        ["Ekip puanı (bizim kullanımımıza göre, 10 üzerinden)", "7", "8", "7", "7"],
+    ], columns=["Özellik", "Bizim uygulama", "TradingView", "Investing", "Fintables"]), width="stretch", hide_index=True)
+    st.caption("✅ var · ◐ kısmen · ❌ yok · ? ekip emin değil. Rakip özellikleri ekibin bilgisine dayanır ve değişebilir; "
+               "ücretli paketlerde daha fazlası olabilir.")
 
 if sayfa == "📡 Veri Kaynakları":
     st.subheader("Veriler nereden geliyor?")
@@ -913,4 +1016,5 @@ if sayfa == "🔔 Alarmlar":
 
     alarm_kontrol()
 
+_govde.__exit__(None, None, None)
 st.caption(f"⚡ Sayfa {(_zaman.perf_counter() - _BASLANGIC):.1f} sn'de hazırlandı.")

@@ -497,3 +497,40 @@ def paralel(isler: dict, en_fazla: int = 8) -> dict:
     with ThreadPoolExecutor(max_workers=min(en_fazla, max(1, len(isler)))) as havuz:
         gelecek = {ad: havuz.submit(calistir, fn) for ad, fn in isler.items()}
         return {ad: g.result() for ad, g in gelecek.items()}
+
+
+# ---------- doğruluk testi: bağımsız kaynaklarla çapraz kontrol ----------
+def referans_fiyat(tur: str, sembol: str) -> tuple[float, str]:
+    """Bizim kaynağımızdan BAĞIMSIZ bir kaynaktan (Yahoo Finance / TEFAS özet) güncel fiyat."""
+    import yfinance as yf
+
+    s = sembol.strip()
+    def son(kod):
+        h = yf.Ticker(kod).history(period="5d", interval="1d")["Close"].dropna()
+        if h.empty:
+            raise ValueError(f"Yahoo'da {kod} verisi yok")
+        return float(h.iloc[-1])
+    if tur == "BIST Hisse":
+        return son(s.upper() + ".IS"), "Yahoo Finance"
+    if tur == "Döviz / Altın":
+        if s == "gram-altin":
+            return son("GC=F") * son("USDTRY=X") / 31.1035, "Yahoo Finance (ons altın × USD/TRY ÷ 31,1035)"
+        if s.upper() in _YF_FX:
+            return son(_YF_FX[s.upper()]), "Yahoo Finance"
+    if tur == "Kripto (TL)":
+        return son(s.upper().replace("TRY", "-TRY")), "Yahoo Finance"
+    if tur == "TEFAS Fon":
+        import tefas
+
+        return float(tefas.bilgi(s)["price"]), "TEFAS fon bilgi kartı (aynı kurum, farklı servis)"
+    raise ValueError("Bu tür için bağımsız kaynak yok")
+
+
+def tv_gostergeler(sembol: str) -> dict:
+    """TradingView'in KENDİ hesapladığı gösterge değerleri (bizim hesaplarımızı kontrol için)."""
+    import borsapy as bp
+
+    t = bp.Ticker(sembol.strip().upper()).ta_signals("1d")
+    v = {**(t.get("oscillators", {}).get("values") or {}), **(t.get("moving_averages", {}).get("values") or {})}
+    return {"RSI (14)": v.get("RSI"), "MACD": v.get("MACD.macd"), "SMA20": v.get("SMA20"), "SMA50": v.get("SMA50"),
+            "SMA200": v.get("SMA200"), "_tavsiye": (t.get("summary") or {}).get("recommendation")}

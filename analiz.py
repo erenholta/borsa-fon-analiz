@@ -421,3 +421,21 @@ def detayli_tarama(veriler: dict[str, pd.DataFrame], analistler: dict, en_az_sin
 
     return {"hepsi": tablo(hepsi, "Analist potansiyeli %"), "kisa": tablo(kisa, "Geçmişte tutma %"),
             "uzun": tablo(uzun, "Geçmişte tutma %")}
+
+
+def fark_yuzde(bizim, referans) -> float | None:
+    try:
+        b, r = float(bizim), float(referans)
+        return abs(b - r) / abs(r) * 100 if r else None
+    except (TypeError, ValueError):
+        return None
+
+
+def durum_etiketi(fark: float | None, tolerans: float) -> str:
+    if fark is None:
+        return "⚪ Karşılaştırılamadı"
+    if fark <= tolerans:
+        return "✅ Doğru"
+    if fark <= tolerans * 4:
+        return "🟡 Küçük fark"
+    return "🔴 Büyük fark"
