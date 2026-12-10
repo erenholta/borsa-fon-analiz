@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Borsa & Fon Analiz – masaüstü başlatıcı.
 
 Masaüstündeki simge bu dosyayı pythonw ile (siyah pencere olmadan) çalıştırır:

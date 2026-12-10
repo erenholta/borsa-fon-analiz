@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Arka plan taraması: sayfa değişse de çalışmaya devam eder.
 
 İş parçacığı (thread) Streamlit'ten bağımsız çalışır; sonuç ve ilerleme bu süreçteki

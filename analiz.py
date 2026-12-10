@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Teknik göstergeler ve kural tabanlı sinyal.
 
 Bütün hesaplar burada, pandas ile yapılır; veri kaynağından bağımsızdır.

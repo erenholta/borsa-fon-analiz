@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Hızlı önbellek: süresi dolan veriyi hemen gösterir, yenisini arka planda çeker.
 
 Sayfa değiştirirken internetten veri beklenmez. Veri süresi dolmuşsa eldeki son değer anında

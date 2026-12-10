@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """TEFAS'ın 2026'daki yeni veri sistemi (tefas.gov.tr/api/funds) için kendi istemcimiz.
 
 TEFAS eski adresleri (api/DB/...) kapattı. Bu modül yeni JSON adreslerini doğrudan kullanır;

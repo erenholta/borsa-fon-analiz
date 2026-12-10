@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Veri kaynakları: BIST, TEFAS fonları, döviz/altın, kripto (BtcTurk), yurt dışı.
 
 borsapy  -> BIST hisse, TEFAS fon, döviz/altın, kripto

@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Borsa & Fon Analiz – şahsi kullanım için analiz uygulaması.
 
 Çalıştırma: baslat.bat (Windows) ya da
@@ -633,7 +634,7 @@ if sayfa == "🧪 Doğruluk":
                    "kripto %1, fon %0,1; RSI %3, ortalamalar %0,5, MACD %10 (küçük sayılarda oransal fark büyür). "
                    "Fiyat farkının olağan sebebi kaynakların farklı dakikalarda güncellenmesidir.")
     st.divider()
-    st.subheader("📊 Rakiplerle karşılaştırma (ekip değerlendirmesi)")
+    st.subheader("📊 Rakiplerle karşılaştırma (kendi değerlendirmem)")
     st.dataframe(pd.DataFrame([
         ["Grafik ve teknik göstergeler", "✅", "✅ (çok daha gelişmiş)", "✅", "◐"],
         ["Gecikmesiz BIST fiyatı (ücretsiz)", "❌ ~15 dk", "❌ gecikmeli", "❌ gecikmeli", "❌"],
@@ -648,9 +649,9 @@ if sayfa == "🧪 Doğruluk":
         ["Telefona bildirim", "❌ sadece bilgisayar", "✅", "✅", "?"],
         ["Mobil uygulama", "◐ Wi-Fi'de tarayıcı", "✅", "✅", "✅"],
         ["Verin sadece sende kalır", "✅", "❌ hesap gerekir", "❌ hesap gerekir", "❌ hesap gerekir"],
-        ["Ekip puanı (bizim kullanımımıza göre, 10 üzerinden)", "7", "8", "7", "7"],
+        ["Puanım (kendi kullanımıma göre, 10 üzerinden)", "7", "8", "7", "7"],
     ], columns=["Özellik", "Bizim uygulama", "TradingView", "Investing", "Fintables"]), width="stretch", hide_index=True)
-    st.caption("✅ var · ◐ kısmen · ❌ yok · ? ekip emin değil. Rakip özellikleri ekibin bilgisine dayanır ve değişebilir; "
+    st.caption("✅ var · ◐ kısmen · ❌ yok · ? emin değilim. Rakip özellikleri benim bilgime dayanır ve değişebilir; "
                "ücretli paketlerde daha fazlası olabilir.")
 
 if sayfa == "📡 Veri Kaynakları":

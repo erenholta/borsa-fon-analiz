@@ -1,3 +1,4 @@
+# Yazar: erenholta (github.com/erenholta) · 2026 · Tüm hakları saklıdır.
 """Bilgisayarda bildirim: Windows'un sağ alt köşesinde çıkan uyarı (ek program/kütüphane gerekmez).
 
 Aynı alarm için tekrar tekrar bildirim gelmemesi için durum kayitlar/bildirim_durumu.json'da tutulur.
