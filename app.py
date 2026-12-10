@@ -48,17 +48,17 @@ header[data-testid="stHeader"] {background: transparent; height: 0;}
 YENILEME_SN = 30  # fiyatlar 30 saniyede bir tazelenir; fonlar günde bir fiyatlandığı için saatte bir
 
 
-@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+@st.cache_data(ttl=YENILEME_SN, max_entries=100, show_spinner=False)
 def _gecmis_canli(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, max_entries=100, show_spinner=False)
 def _gecmis_fon(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=100, show_spinner=False)
 def _gecmis_gunluk(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
@@ -81,7 +81,7 @@ def populer_fonlar():
     return veri.populer_fonlar()
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=5, show_spinner=False)
 def toplu_gecmis(semboller):
     return veri.toplu_gecmis(list(semboller))
 
@@ -109,7 +109,7 @@ def piyasa_ozet(satirlar):
         return list(havuz.map(tek, satirlar))
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=40, show_spinner=False)
 def gunluk_paket(tur, sembol):
     """5 yıllık günlük veri + göstergeler + vade görünümü + sinyal karnesi: TEK sefer çekilir, her yerde kullanılır."""
     ham = veri.gecmis(tur, sembol, "5y", "1d")
@@ -118,12 +118,12 @@ def gunluk_paket(tur, sembol):
     return {"g": g, "vade": analiz.vade_gorunumu(g), "karne": analiz.sinyal_karnesi(g, (5, 10, 20, 60, 120))}
 
 
-@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+@st.cache_data(ttl=YENILEME_SN, max_entries=40, show_spinner=False)
 def gun_ici(tur, sembol):
     return analiz.gostergeler(veri.gecmis(tur, sembol, "1d", "5m"))
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=40, show_spinner=False)
 def bist_ek(sembol):
     """Temel veriler, analist, KAP ve haberleri AYNI ANDA çeker (eskiden sırayla bekliyordu)."""
     s = sembol.strip().upper()
@@ -148,7 +148,7 @@ def fiyatlar(ciftler):
     return {c: (None if isinstance(v, Exception) else v) for c, v in sonuc.items()}
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=5, show_spinner=False)
 def populer_hisse_tablosu(semboller):
     veriler = veri.toplu_gecmis(list(semboller))
     satir = []
@@ -162,6 +162,34 @@ def populer_hisse_tablosu(semboller):
         except Exception:
             pass
     return pd.DataFrame(satir)
+
+
+def on_yukle(tur, sembol, donem_secimi):
+    """Analiz sayfasının ihtiyaç duyacağı her şeyi AYNI ANDA önbelleğe çeker.
+    Sayfa sonra bunları sırayla ister ama hepsi zaten hazırdır: toplam bekleme = en uzun tek istek."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+
+    donem, aralik, _ = donem_secimi
+    isler = [lambda: gunluk_paket(tur, sembol)]
+    if not (aralik == "1d" and tur != "TEFAS Fon") and (donem, aralik) != ("1d", "5m"):
+        isler.append(lambda: gecmis(tur, sembol, donem, aralik))
+    if tur != "TEFAS Fon":
+        isler.append(lambda: gun_ici(tur, sembol))
+    if tur == "BIST Hisse":
+        isler.append(lambda: bist_ek(sembol))
+    ctx = get_script_run_ctx()
+
+    def calistir(fn):
+        add_script_run_ctx(ctx=ctx)  # önbelleğin bu çalıştırmaya bağlı kalması için
+        try:
+            fn()
+        except Exception:
+            pass  # hatayı asıl kullanıldığı yerde gösteririz
+
+    with ThreadPoolExecutor(max_workers=len(isler)) as havuz:
+        list(havuz.map(calistir, isler))
 
 
 def kalici_toggle(etiket: str, anahtar: str, **kw) -> bool:
@@ -295,30 +323,50 @@ def sayi(x, ondalik=2):
         return "—"
 
 
+def _seyrelt(d: pd.DataFrame, en_fazla: int = 600) -> pd.DataFrame:
+    """Çok uzun dönemlerde (2-5 yıl) günlük mumları haftalığa çevirir: tarayıcı 5 kat daha az nokta çizer.
+    Göstergeler günlük veriden hesaplanmış olarak kalır; sadece çizim seyrelir."""
+    if len(d) <= en_fazla:
+        return d
+    kural = {c: "last" for c in d.columns}
+    kural.update({k: v for k, v in {"Open": "first", "High": "max", "Low": "min", "Close": "last",
+                                    "Volume": "sum"}.items() if k in d.columns})
+    h = d.resample("W-FRI").agg(kural).dropna(subset=["Close"])
+    h.attrs.update(d.attrs)
+    return h
+
+
 def grafik(d: pd.DataFrame, baslik: str) -> go.Figure:
+    d = _seyrelt(d)
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.6, 0.2, 0.2],
                         vertical_spacing=0.03, subplot_titles=(baslik, "RSI (14)", "MACD"))
     if {"Open", "High", "Low"}.issubset(d.columns) and d["Open"].notna().any():
         fig.add_trace(go.Candlestick(x=d.index, open=d["Open"], high=d["High"], low=d["Low"],
                                      close=d["Close"], name="Fiyat"), row=1, col=1)
     else:
-        fig.add_trace(go.Scatter(x=d.index, y=d["Close"], name="Fiyat", line=dict(width=2)), row=1, col=1)
+        fig.add_trace(go.Scattergl(x=d.index, y=d["Close"], name="Fiyat", line=dict(width=2)), row=1, col=1)
     for ad, renk in (("SMA20", "#f2a900"), ("SMA50", "#1f77b4"), ("SMA200", "#9467bd")):
         if d[ad].notna().any():
-            fig.add_trace(go.Scatter(x=d.index, y=d[ad], name=ad, line=dict(width=1, color=renk)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=d.index, y=d["BB_Ust"], name="Bollinger üst",
+            fig.add_trace(go.Scattergl(x=d.index, y=d[ad], name=ad, line=dict(width=1, color=renk)), row=1, col=1)
+    fig.add_trace(go.Scattergl(x=d.index, y=d["BB_Ust"], name="Bollinger üst",
                              line=dict(width=1, dash="dot", color="gray")), row=1, col=1)
-    fig.add_trace(go.Scatter(x=d.index, y=d["BB_Alt"], name="Bollinger alt",
+    fig.add_trace(go.Scattergl(x=d.index, y=d["BB_Alt"], name="Bollinger alt",
                              line=dict(width=1, dash="dot", color="gray")), row=1, col=1)
-    fig.add_trace(go.Scatter(x=d.index, y=d["RSI"], name="RSI", line=dict(color="#d62728")), row=2, col=1)
+    fig.add_trace(go.Scattergl(x=d.index, y=d["RSI"], name="RSI", line=dict(color="#d62728")), row=2, col=1)
     fig.add_hline(y=70, line_dash="dash", line_color="gray", row=2, col=1)
     fig.add_hline(y=30, line_dash="dash", line_color="gray", row=2, col=1)
     fig.add_trace(go.Bar(x=d.index, y=d["MACD_Hist"], name="MACD hist", marker_color="#999"), row=3, col=1)
-    fig.add_trace(go.Scatter(x=d.index, y=d["MACD"], name="MACD", line=dict(color="#1f77b4")), row=3, col=1)
-    fig.add_trace(go.Scatter(x=d.index, y=d["MACD_Sinyal"], name="Sinyal", line=dict(color="#ff7f0e")), row=3, col=1)
+    fig.add_trace(go.Scattergl(x=d.index, y=d["MACD"], name="MACD", line=dict(color="#1f77b4")), row=3, col=1)
+    fig.add_trace(go.Scattergl(x=d.index, y=d["MACD_Sinyal"], name="Sinyal", line=dict(color="#ff7f0e")), row=3, col=1)
     fig.update_layout(height=720, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=40, b=10),
                       legend=dict(orientation="h", y=1.08))
     return fig
+
+
+@st.cache_data(ttl=300, max_entries=30, show_spinner=False)
+def grafik_hazir(d: pd.DataFrame, baslik: str) -> go.Figure:
+    """Aynı veri için grafiği tekrar tekrar kurmaz."""
+    return grafik(d, baslik)
 
 
 def karar_kutusu(s: dict):
@@ -502,6 +550,7 @@ def bekci():
     import time as _t
 
     durum = bildirim.durum_oku()
+    _ilk = repr(durum)
     durum.setdefault("alarm", {})
     durum.setdefault("kap", {})
     tetikli = []
@@ -537,16 +586,18 @@ def bekci():
         for h in hisseler:
             try:
                 kap = veri.bist_haberler(h)
+                kayitlar_ = kap.to_dict("records") if isinstance(kap, pd.DataFrame) else []
             except Exception:
-                continue
+                continue  # KAP'a ulaşılamazsa bekçi durmaz, bir sonraki turda tekrar dener
             gorulen = set(durum["kap"].get(h, []))
-            yeni = [r for r in kap.to_dict("records") if r.get("URL") and r["URL"] not in gorulen]
+            yeni = [r for r in kayitlar_ if r.get("URL") and r["URL"] not in gorulen]
             if gorulen:  # ilk açılışta eski bildirimleri yığmamak için sadece kaydet
                 for r in yeni[:3]:
                     st.toast(f"📢 {h} KAP: {r.get('Title', '')}")
                     bildirim.windows_bildirim(f"📢 {h} – yeni KAP bildirimi", str(r.get("Title", "")))
             durum["kap"][h] = list(gorulen | {r["URL"] for r in yeni})[-200:]
-    bildirim.durum_yaz(durum)
+    if repr(durum) != _ilk:
+        bildirim.durum_yaz(durum)
     for _kod, _is in list(tarama.ISLER.items()):
         if _is["durum"] == "çalışıyor" and sayfa != "🔎 Analiz":
             st.caption(f"🏆 Fırsat taraması arka planda sürüyor ({_is['asama']}).")
@@ -681,6 +732,9 @@ if sayfa == "🔎 Analiz":
     donem_ad = k3.selectbox("Dönem", list(DONEM_SECENEK), index=6)
     if not sembol:
         st.info("🔎 Yukarıdaki kutuya bir hisse kodu ya da şirket adı yazıp seç.")
+    elif st.session_state.get("_on_yuklendi") != (tur, sembol, donem_ad):
+        on_yukle(tur, sembol, DONEM_SECENEK[donem_ad])  # sadece seçim değişince; tekrar çalıştırmalarda boşuna değil
+        st.session_state["_on_yuklendi"] = (tur, sembol, donem_ad)
     if sembol:
         try:
             with st.spinner("Veri çekiliyor…"):
@@ -691,7 +745,9 @@ if sayfa == "🔎 Analiz":
                     d = paket["g"].tail(gun_say).copy()  # göstergeler 5 yıllık veriden: 200 günlük ortalama baştan dolu
                     d.attrs.update(paket["g"].attrs)
                 else:
-                    ham = gecmis(tur, sembol, donem, aralik)
+                    # "1 Gün" grafiği, özet bölümündeki gün içi veriyle aynıdır: ikinci kez çekmeyiz
+                    ham = gun_ici(tur, sembol) if (donem, aralik) == ("1d", "5m") and tur != "TEFAS Fon" \
+                        else gecmis(tur, sembol, donem, aralik)
                     if son_n:
                         ham = ham.tail(son_n)
                     d = analiz.gostergeler(ham)
@@ -700,7 +756,7 @@ if sayfa == "🔎 Analiz":
             s = analiz.sinyal(d)
             sol, sag = st.columns([3, 1])
             with sol:
-                st.plotly_chart(grafik(d, f"{sembol.upper()} – {tur}"), width="stretch")
+                st.plotly_chart(grafik_hazir(d, f"{sembol.upper()} – {tur}"), width="stretch")
                 kullanilan = d.attrs.get("kaynak", veri.kaynak(tur))
                 st.caption(f"📡 Kaynak: {kullanilan} · Son veri: {d.index[-1]:%d.%m.%Y %H:%M} · "
                            "Göstergeler (ortalamalar, RSI, MACD, Bollinger) bu uygulamada hesaplanır.")

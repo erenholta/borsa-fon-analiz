@@ -534,3 +534,37 @@ def tv_gostergeler(sembol: str) -> dict:
     v = {**(t.get("oscillators", {}).get("values") or {}), **(t.get("moving_averages", {}).get("values") or {})}
     return {"RSI (14)": v.get("RSI"), "MACD": v.get("MACD.macd"), "SMA20": v.get("SMA20"), "SMA50": v.get("SMA50"),
             "SMA200": v.get("SMA200"), "_tavsiye": (t.get("summary") or {}).get("recommendation")}
+
+
+# ---------- disk önbelleği: yavaş değişen listeler uygulama kapanıp açılınca da hazır olsun ----------
+def _disk_onbellek(saniye: int):
+    import functools
+    import hashlib
+    import pickle
+
+    klasor = Path(__file__).parent / "kayitlar" / "onbellek"
+
+    def sar(fn):
+        @functools.wraps(fn)
+        def ic(*a):
+            ad = hashlib.sha1(repr((fn.__name__, a)).encode()).hexdigest()[:16]
+            yol = klasor / f"{fn.__name__}_{ad}.pkl"
+            try:
+                if yol.exists() and time.time() - yol.stat().st_mtime < saniye:
+                    return pickle.loads(yol.read_bytes())
+            except Exception:
+                pass
+            deger = fn(*a)
+            try:
+                klasor.mkdir(parents=True, exist_ok=True)
+                yol.write_bytes(pickle.dumps(deger))
+            except Exception:
+                pass
+            return deger
+        return ic
+    return sar
+
+
+tum_hisseler = _disk_onbellek(86400)(tum_hisseler)          # şirket listesi: günde bir
+populer_hisseler = _disk_onbellek(86400)(populer_hisseler)  # BIST 30 üyeleri: günde bir
+endeks_uyeleri = _disk_onbellek(86400)(endeks_uyeleri)      # endeks üyeleri: günde bir

@@ -5,6 +5,7 @@ headless = true
 enableXsrfProtection = true
 enableCORS = true
 runOnSave = false
+enableWebsocketCompression = true   # tarayıcıya giden veri sıkıştırılır (telefonda belirgin hızlanma)
 
 [browser]
 gatherUsageStats = false     # kullanım verisi kimseye gönderilmez
