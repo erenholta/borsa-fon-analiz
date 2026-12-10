@@ -14,6 +14,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 import analiz
+import bildirim
 import veri
 
 KLASOR = Path(__file__).parent / "kayitlar"
@@ -79,6 +80,11 @@ def populer_fonlar():
 @st.cache_data(ttl=300, show_spinner=False)
 def toplu_gecmis(semboller):
     return veri.toplu_gecmis(list(semboller))
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _gecmis_gunluk_endeks(kod):
+    return veri.endeks_gecmis(kod, "5y")
 
 
 @st.cache_data(ttl=YENILEME_SN, show_spinner=False)
@@ -308,6 +314,63 @@ if sayfa == "📡 Veri Kaynakları":
                "Hiçbir veriyi değiştirmez, alım-satım yapmaz.")
 
 # ---------- Piyasa ----------
+# ---------- arka plan bekçisi: hangi sayfada olursan ol alarmları ve KAP'ı izler ----------
+@st.fragment(run_every=60)
+def bekci():
+    import time as _t
+
+    durum = bildirim.durum_oku()
+    durum.setdefault("alarm", {})
+    durum.setdefault("kap", {})
+    tetikli = []
+    try:
+        alarmlar = pd.read_csv(ALARM).dropna() if ALARM.exists() else pd.DataFrame()
+    except Exception:
+        alarmlar = pd.DataFrame()
+    for _, r in alarmlar.iterrows():
+        anahtar = f"{r['Tür']}|{r['Sembol']}|{r['Koşul']}|{r['Fiyat']}"
+        try:
+            f = son_fiyat(r["Tür"], r["Sembol"])
+        except Exception:
+            continue
+        oldu = f > r["Fiyat"] if r["Koşul"] == "üstüne çıkarsa" else f < r["Fiyat"]
+        if oldu:
+            metin = f"{r['Sembol']} {sayi(f)} → {r['Koşul']} {sayi(r['Fiyat'])}"
+            tetikli.append(metin)
+            if not durum["alarm"].get(anahtar):  # sadece ilk tetiklenmede bildir
+                durum["alarm"][anahtar] = True
+                st.toast("🔔 " + metin)
+                bildirim.windows_bildirim("🔔 Fiyat alarmı", metin)
+        else:
+            durum["alarm"][anahtar] = False  # koşul bozulunca yeniden kurulur
+
+    # KAP: portföydeki BIST hisseleri için 5 dakikada bir yeni bildirim kontrolü
+    if _t.time() - st.session_state.get("kap_son", 0) > 300:
+        st.session_state["kap_son"] = _t.time()
+        try:
+            pf_ = pd.read_csv(PORTFOY) if PORTFOY.exists() else pd.DataFrame()
+            hisseler = sorted(set(pf_.loc[pf_["Tür"] == "BIST Hisse", "Sembol"].dropna().str.upper())) if len(pf_) else []
+        except Exception:
+            hisseler = []
+        for h in hisseler:
+            try:
+                kap = veri.bist_haberler(h)
+            except Exception:
+                continue
+            gorulen = set(durum["kap"].get(h, []))
+            yeni = [r for r in kap.to_dict("records") if r.get("URL") and r["URL"] not in gorulen]
+            if gorulen:  # ilk açılışta eski bildirimleri yığmamak için sadece kaydet
+                for r in yeni[:3]:
+                    st.toast(f"📢 {h} KAP: {r.get('Title', '')}")
+                    bildirim.windows_bildirim(f"📢 {h} – yeni KAP bildirimi", str(r.get("Title", "")))
+            durum["kap"][h] = list(gorulen | {r["URL"] for r in yeni})[-200:]
+    bildirim.durum_yaz(durum)
+    if tetikli:
+        st.error("🔔 Aktif alarm: " + " · ".join(tetikli))
+
+
+bekci()
+
 if sayfa == "🌍 Piyasa":
     izleme = tablo_oku(IZLEME, ["Tür", "Sembol"], [
         ["Döviz / Altın", "USD"], ["Döviz / Altın", "EUR"], ["Döviz / Altın", "gram-altin"],
@@ -531,11 +594,15 @@ if sayfa == "📊 Fon Karşılaştır":
 # ---------- Portföy ----------
 if sayfa == "💼 Portföy":
     st.caption("Elindeki varlıkları gir; değerler güncel fiyatla hesaplanır. Kayıt bu bilgisayarda kalır.")
-    pf = tablo_oku(PORTFOY, ["Tür", "Sembol", "Adet", "Maliyet (birim)"])
+    pf = tablo_oku(PORTFOY, ["Tür", "Sembol", "Adet", "Maliyet (birim)", "Alış tarihi"])
+    if "Alış tarihi" not in pf.columns:
+        pf["Alış tarihi"] = None
+    pf["Alış tarihi"] = pd.to_datetime(pf["Alış tarihi"], errors="coerce").dt.date
     pf = st.data_editor(pf, num_rows="dynamic", width="stretch", key="pf_ed",
                         column_config={"Tür": st.column_config.SelectboxColumn(options=veri.TURLER, required=True),
                                        "Adet": st.column_config.NumberColumn(min_value=0.0, format="%.4f"),
-                                       "Maliyet (birim)": st.column_config.NumberColumn(min_value=0.0, format="%.4f")})
+                                       "Maliyet (birim)": st.column_config.NumberColumn(min_value=0.0, format="%.4f"),
+                                       "Alış tarihi": st.column_config.DateColumn(format="DD.MM.YYYY")})
     if st.button("Portföyü kaydet"):
         pf.dropna(subset=["Tür", "Sembol"]).to_csv(PORTFOY, index=False)
         st.success("Kaydedildi.")
@@ -568,8 +635,62 @@ if sayfa == "💼 Portföy":
                             width="stretch")
 
 # ---------- Alarmlar ----------
+if sayfa == "💼 Portföy" and st.toggle("📋 Portföy karnesi – bu parayı başka yere koysaydım ne olurdu?", key="pkarne"):
+    st.caption("Alış tarihi ve maliyeti girilmiş varlıklar için: aynı parayı aynı gün BIST 100'e, dolara, "
+               "gram altına ya da mevduata koysaydın bugün ne ederdi?")
+    varsayilan_faiz = veri.politika_faizi() or 40.0
+    faiz = st.number_input("Mevduat için yıllık faiz % (varsayılan: TCMB politika faizi)", 0.0, 200.0,
+                           float(varsayilan_faiz), 0.5)
+    try:
+        olcut = {
+            "BIST 100": _gecmis_gunluk_endeks("XU100"),
+            "Dolar": gecmis("Döviz / Altın", "USD", "5y"),
+            "Gram altın": gecmis("Döviz / Altın", "gram-altin", "5y"),
+        }
+        satirlar = []
+        bugun = pd.Timestamp.now().normalize()
+        for _, r in pf.dropna(subset=["Tür", "Sembol", "Adet", "Maliyet (birim)", "Alış tarihi"]).iterrows():
+            tarih = pd.Timestamp(r["Alış tarihi"])
+            yatirilan = float(r["Adet"]) * float(r["Maliyet (birim)"])
+            try:
+                simdi = float(r["Adet"]) * son_fiyat(r["Tür"], r["Sembol"])
+            except Exception:
+                continue
+            satir = {"Varlık": r["Sembol"], "Alış": tarih.strftime("%d.%m.%Y"), "Yatırılan": yatirilan, "Benim": simdi}
+            for ad, df in olcut.items():
+                c = df["Close"].dropna()
+                baslangic = c.asof(tarih) if tarih >= c.index[0] else None
+                satir[ad] = yatirilan * float(c.iloc[-1]) / float(baslangic) if baslangic else None
+            gun = max((bugun - tarih).days, 0)
+            satir["Mevduat"] = yatirilan * (1 + faiz / 100 * gun / 365)  # basit faiz, vergi hariç
+            satirlar.append(satir)
+        if not satirlar:
+            st.info("Karne için portföyde alış tarihi ve maliyet girilmiş satır yok. Tabloya ekleyip kaydet.")
+        else:
+            k = pd.DataFrame(satirlar)
+            toplam = k[["Yatırılan", "Benim", "BIST 100", "Dolar", "Gram altın", "Mevduat"]].sum(min_count=1)
+            st.dataframe(k.round(0), width="stretch", hide_index=True)
+            fig = go.Figure(go.Bar(x=list(toplam.index[1:]), y=list(toplam.values[1:]),
+                                   marker_color=["#2ca02c", "#1f77b4", "#ff7f0e", "#d4af37", "#7f7f7f"]))
+            fig.add_hline(y=toplam["Yatırılan"], line_dash="dash", annotation_text="Yatırılan")
+            fig.update_layout(height=380, yaxis_title="Bugünkü değer (TL)", margin=dict(l=10, r=10, t=30, b=10))
+            st.plotly_chart(fig, width="stretch")
+            en_iyi = toplam.drop(["Yatırılan"]).astype(float).idxmax()
+            kim = "senin seçimlerin verdi" if en_iyi == "Benim" else f"{en_iyi} verirdi"
+            st.markdown(f"**Sonuç:** Toplam {sayi(toplam['Yatırılan'], 0)} TL için en iyi sonucu **{kim}**. "
+                        f"Senin portföyün bugün {sayi(toplam['Benim'], 0)} TL.")
+        st.caption("📡 Kaynak: BIST 100 – TradingView · Dolar ve gram altın – doviz.com/canlidoviz · faiz – TCMB "
+                   "(değiştirebilirsin). Mevduat basit faizle ve vergi hariç hesaplanır; temettü ve masraflar dahil değildir.")
+    except Exception as e:
+        st.error(f"Karne hesaplanamadı: {e}")
+
 if sayfa == "🔔 Alarmlar":
-    st.caption(f"Uygulama açıkken {YENILEME_SN} saniyede bir kontrol edilir. Koşul sağlanınca burada kırmızı görünür.")
+    st.caption("Alarmlar uygulama açıkken hangi sayfada olursan ol dakikada bir kontrol edilir. Tetiklenince "
+               "Windows'un sağ alt köşesinde bildirim çıkar ve üstte kırmızı uyarı görünür. Portföyündeki BIST "
+               "hisseleri için yeni KAP bildirimi gelince de haber verilir.")
+    if st.button("🔔 Test bildirimi gönder"):
+        ok = bildirim.windows_bildirim("Borsa & Fon Analiz", "Bildirimler çalışıyor ✅")
+        st.toast("Test bildirimi gönderildi." if ok else "Windows bildirimi gösterilemedi (Windows değil ya da izin kapalı).")
     al = tablo_oku(ALARM, ["Tür", "Sembol", "Koşul", "Fiyat"])
     al = st.data_editor(al, num_rows="dynamic", width="stretch", key="al_ed",
                         column_config={"Tür": st.column_config.SelectboxColumn(options=veri.TURLER, required=True),

@@ -414,3 +414,28 @@ def fon_ara(sorgu: str, adet: int = 30) -> list[dict]:
     import tefas
 
     return _dene("TEFAS fon arama", lambda: tefas.ara(sorgu, adet))
+
+
+# ---------- karşılaştırma ölçütleri (portföy karnesi) ----------
+def endeks_gecmis(kod: str = "XU100", donem: str = "5y") -> pd.DataFrame:
+    import borsapy as bp
+
+    try:
+        return _etiketle(_dene(f"Endeks {kod}", lambda: _duzelt(bp.Index(kod).history(period=donem))),
+                         "TradingView (Borsa İstanbul endeksi)")
+    except Exception:
+        return _etiketle(_dene(f"Endeks yedek {kod}", lambda: _yf(kod + ".IS", donem)),
+                         "Yahoo Finance (YEDEK kaynak)", yedek=True)
+
+
+def politika_faizi() -> float | None:
+    """TCMB politika faizi (yıllık %)."""
+    import borsapy as bp
+
+    try:
+        return float(_dene("TCMB politika faizi", bp.policy_rate, 1))
+    except Exception:
+        return None
+
+
+KAYNAK_LISTESI.append(("Politika faizi (mevduat karşılaştırması)", "TCMB", "https://www.tcmb.gov.tr", "Karar günlerinde"))

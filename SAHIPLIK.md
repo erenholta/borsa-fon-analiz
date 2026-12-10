@@ -37,4 +37,5 @@ hata kaydı (kayitlar/hata.log) vardır.
 ## Gizlilik – uygulama hangi adreslere bağlanır?
 Sadece veri okumak için: TradingView, İş Yatırım, KAP, hedeffiyat.com.tr, TEFAS, doviz.com/canlidoviz,
 BtcTurk, Yahoo Finance, Google Haberler. Hiçbirine portföy, alarm ya da kişisel bilgi gönderilmez.
+Bildirimler Windows'un kendi bildirim sistemiyle bu bilgisayarda gösterilir; dışarı mesaj gönderilmez.
 Portföy ve alarmlar sadece bu bilgisayarda `kayitlar/` klasöründe durur. Kullanım istatistiği kapalıdır.
