@@ -53,8 +53,17 @@ def _gecmis_fon(tur, sembol, donem, aralik="1d"):
     return veri.gecmis(tur, sembol, donem, aralik)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _gecmis_gunluk(tur, sembol, donem, aralik="1d"):
+    return veri.gecmis(tur, sembol, donem, aralik)
+
+
 def gecmis(tur, sembol, donem, aralik="1d"):
-    return (_gecmis_fon if tur == "TEFAS Fon" else _gecmis_canli)(tur, sembol, donem, aralik)
+    if tur == "TEFAS Fon":
+        return _gecmis_fon(tur, sembol, donem, aralik)
+    if aralik == "1d" and donem not in ("1d", "5d", "1mo"):
+        return _gecmis_gunluk(tur, sembol, donem, aralik)  # uzun dönem günlük mumlar: 5 dakikada bir yeter
+    return _gecmis_canli(tur, sembol, donem, aralik)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -70,6 +79,25 @@ def populer_fonlar():
 @st.cache_data(ttl=300, show_spinner=False)
 def toplu_gecmis(semboller):
     return veri.toplu_gecmis(list(semboller))
+
+
+@st.cache_data(ttl=YENILEME_SN, show_spinner=False)
+def piyasa_ozet(satirlar):
+    """İzleme listesindeki her varlığı AYNI ANDA (paralel) çeker; sırayla beklemez."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def tek(tur_sembol):
+        t, sm = tur_sembol
+        try:
+            fiyat = veri.son_fiyat(t, sm)
+            kapanis = veri.gecmis(t, sm, "5d" if t != "TEFAS Fon" else "1mo")["Close"].dropna()
+            onceki = float(kapanis.iloc[-2]) if len(kapanis) > 1 else None
+            return t, sm, fiyat, (fiyat / onceki - 1) * 100 if onceki else None, None
+        except Exception as e:  # noqa: BLE001
+            return t, sm, None, None, str(e)
+
+    with ThreadPoolExecutor(max_workers=8) as havuz:
+        return list(havuz.map(tek, satirlar))
 
 
 DIGER = "✏️ Diğer (kendim yazacağım)"
@@ -217,10 +245,11 @@ def karar_kutusu(s: dict):
 
 # ---------- üst bar ----------
 st.title("📈 Borsa & Fon Analiz")
-sekme_piyasa, sekme_populer, sekme_analiz, sekme_fon, sekme_portfoy, sekme_alarm, sekme_kaynak = st.tabs(
-    ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"])
+SAYFALAR = ["🌍 Piyasa", "⭐ Popüler", "🔎 Analiz", "📊 Fon Karşılaştır", "💼 Portföy", "🔔 Alarmlar", "📡 Veri Kaynakları"]
+sayfa = st.segmented_control("Sayfa", SAYFALAR, default="🌍 Piyasa", label_visibility="collapsed", key="sayfa") \
+    or "🌍 Piyasa"
 
-with sekme_populer:
+if sayfa == "⭐ Popüler":
     st.caption("Popüler hisse ve fonların kısa vade (gün–hafta) ve uzun vade (ay–yıl) görünümü. "
                "🟢 Olumlu = göstergeler yükselişi destekliyor; kâr garantisi değildir.")
     ne = st.radio("Liste", ["BIST hisseleri", "TEFAS fonları"], horizontal=True)
@@ -270,7 +299,7 @@ with sekme_populer:
     except Exception as e:
         st.error(f"Popüler liste alınamadı: {e}")
 
-with sekme_kaynak:
+if sayfa == "📡 Veri Kaynakları":
     st.subheader("Veriler nereden geliyor?")
     st.dataframe(pd.DataFrame(veri.KAYNAK_LISTESI, columns=["Veri", "Kaynak", "Adres", "Güncellik"]),
                  width="stretch", hide_index=True,
@@ -279,7 +308,7 @@ with sekme_kaynak:
                "Hiçbir veriyi değiştirmez, alım-satım yapmaz.")
 
 # ---------- Piyasa ----------
-with sekme_piyasa:
+if sayfa == "🌍 Piyasa":
     izleme = tablo_oku(IZLEME, ["Tür", "Sembol"], [
         ["Döviz / Altın", "USD"], ["Döviz / Altın", "EUR"], ["Döviz / Altın", "gram-altin"],
         ["Kripto (TL)", "BTCTRY"], ["BIST Hisse", "THYAO"], ["TEFAS Fon", "TTE"]])
@@ -287,18 +316,16 @@ with sekme_piyasa:
     @st.fragment(run_every=YENILEME_SN)
     def piyasa_paneli():
         st.caption(f"Her {YENILEME_SN} saniyede kendini yeniler. BIST ücretsiz veride ~15 dk gecikmeli, fonlar günlüktür.")
+        satirlar = tuple((r["Tür"], r["Sembol"]) for _, r in izleme.dropna().iterrows())
         kolonlar = st.columns(3)
-        for i, satir in izleme.reset_index(drop=True).iterrows():
+        for i, (tur_, sembol_, fiyat, degisim, hata) in enumerate(piyasa_ozet(satirlar)):
             with kolonlar[i % 3]:
-                try:
-                    d = gecmis(satir["Tür"], satir["Sembol"], "1mo")
-                    fiyat = son_fiyat(satir["Tür"], satir["Sembol"])
-                    onceki = float(d["Close"].dropna().iloc[-2])
-                    st.metric(f"{satir['Sembol']}", sayi(fiyat, 4 if fiyat < 10 else 2),
-                              f"{(fiyat / onceki - 1) * 100:+.2f}%")
-                except Exception as e:
-                    st.metric(satir["Sembol"], "—", help=str(e))
-                st.caption(f"📡 {veri.kaynak(satir['Tür']).split(' · ')[0]}")
+                if hata:
+                    st.metric(sembol_, "—", help=hata)
+                else:
+                    st.metric(sembol_, sayi(fiyat, 4 if fiyat < 10 else 2),
+                              None if degisim is None else f"{degisim:+.2f}%")
+                st.caption(f"📡 {veri.kaynak(tur_).split(' · ')[0]}")
 
     piyasa_paneli()
     with st.expander("İzleme listesini düzenle"):
@@ -310,7 +337,7 @@ with sekme_piyasa:
             st.rerun()
 
 # ---------- Analiz ----------
-with sekme_analiz:
+if sayfa == "🔎 Analiz":
     k1, k2, k3 = st.columns([1.2, 1.2, 1])
     tur = k1.selectbox("Piyasa", veri.TURLER)
     sembol = sembol_sec(tur, k2, "analiz")
@@ -339,7 +366,7 @@ with sekme_analiz:
                 uyari = veri.tazelik(tur, d)
                 if uyari:
                     st.warning(uyari)
-                with st.expander("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?"):
+                if st.toggle("📋 Sinyal karnesi – bu kurallar geçmişte bu varlıkta ne kadar tuttu?", key="karne_ac"):
                     try:
                         uzun = analiz.gostergeler(gecmis(tur, sembol, "5y", "1d"))
                         karne = analiz.sinyal_karnesi(uzun)
@@ -394,7 +421,7 @@ with sekme_analiz:
                 except Exception as e:
                     st.info(f"Temel veriler alınamadı: {e}")
                 st.caption(f"📡 Kaynak: {veri.KAYNAK_TEMEL}")
-                with st.expander("Çeyreklik gelir tablosu"):
+                if st.toggle("Çeyreklik gelir tablosunu göster", key="gelir_ac"):
                     try:
                         st.dataframe(veri.bist_gelir_tablosu(sembol), width="stretch")
                     except Exception as e:
@@ -465,7 +492,7 @@ with sekme_analiz:
             st.error(f"Veri alınamadı: {e}")
 
 # ---------- Fon karşılaştırma ----------
-with sekme_fon:
+if sayfa == "📊 Fon Karşılaştır":
     kod_metni = st.text_input("Karşılaştırılacak fon kodları (virgülle, en fazla 10)", "TTE, AAK, YAF")
     kodlar = tuple(k.strip().upper() for k in kod_metni.split(",") if k.strip())
     if kodlar:
@@ -502,7 +529,7 @@ with sekme_fon:
             st.dataframe(pd.DataFrame(ozet), width="stretch", hide_index=True)
 
 # ---------- Portföy ----------
-with sekme_portfoy:
+if sayfa == "💼 Portföy":
     st.caption("Elindeki varlıkları gir; değerler güncel fiyatla hesaplanır. Kayıt bu bilgisayarda kalır.")
     pf = tablo_oku(PORTFOY, ["Tür", "Sembol", "Adet", "Maliyet (birim)"])
     pf = st.data_editor(pf, num_rows="dynamic", width="stretch", key="pf_ed",
@@ -541,7 +568,7 @@ with sekme_portfoy:
                             width="stretch")
 
 # ---------- Alarmlar ----------
-with sekme_alarm:
+if sayfa == "🔔 Alarmlar":
     st.caption(f"Uygulama açıkken {YENILEME_SN} saniyede bir kontrol edilir. Koşul sağlanınca burada kırmızı görünür.")
     al = tablo_oku(ALARM, ["Tür", "Sembol", "Koşul", "Fiyat"])
     al = st.data_editor(al, num_rows="dynamic", width="stretch", key="al_ed",
