@@ -3,4 +3,3 @@ __pycache__/
 kayitlar/
 *.log
 .kurulum_tamam
-.streamlit/secrets.toml

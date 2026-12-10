@@ -79,7 +79,9 @@ def main() -> None:
     sunucu = subprocess.Popen(
         [sys.executable, "-m", "streamlit", "run", str(KLASOR / "app.py"),
          "--server.port", str(port), "--server.address", "127.0.0.1", "--server.headless", "true",
-         "--logger.level", "error", "--browser.gatherUsageStats", "false"],
+         "--logger.level", "error", "--browser.gatherUsageStats", "false",
+         "--server.enableXsrfProtection", "true", "--server.enableWebsocketCompression", "true",
+         "--server.runOnSave", "false", "--client.toolbarMode", "minimal"],
         cwd=str(KLASOR), stdout=log, stderr=log, creationflags=GIZLI)
     try:
         for _ in range(120):  # en fazla 60 sn bekle

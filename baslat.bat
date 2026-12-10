@@ -8,5 +8,5 @@ if not exist "%PY%" ( call "%~dp0kur.bat" )
 fc /b requirements.txt "%LOCALAPPDATA%\BorsaFonAnaliz\kurulu.txt" >nul 2>nul
 if errorlevel 1 ( call "%~dp0kur.bat" )
 echo Uygulama sadece bu bilgisayarda aciliyor: http://localhost:8501
-"%PY%" -m streamlit run app.py --logger.level=error
+"%PY%" -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true --server.enableXsrfProtection true --server.enableWebsocketCompression true --server.runOnSave false --browser.gatherUsageStats false --client.toolbarMode minimal --logger.level error
 pause
