@@ -4,11 +4,13 @@ Alım-satım yapmaz; veriyi, göstergeleri ve kural tabanlı teknik görünümü
 
 ## Kurulum (bir kez)
 1. https://www.python.org/downloads/ adresinden Python 3.11 veya üstünü kur. Kurulumda **"Add python.exe to PATH"** kutusunu işaretle.
-2. `baslat.bat` dosyasına çift tıkla. İlk açılışta kütüphaneler kurulur (birkaç dakika).
-3. Tarayıcıda `http://localhost:8501` açılır.
+2. **`kur.bat`** dosyasına çift tıkla. Kütüphaneler OneDrive **dışına** (`%LOCALAPPDATA%\BorsaFonAnaliz`) kurulur,
+   indirme önbelleği silinir, masaüstüne ve Başlat menüsüne **"Borsa ve Fon Analiz"** simgesi eklenir.
+3. Bundan sonra uygulamayı masaüstündeki simgeden aç. Kendi penceresinde açılır; pencereyi kapatınca tamamen kapanır.
+
+Kaldırmak için `kaldir.bat` (kodun ve kayıtların silinmez). `baslat.bat` hata ayıklama içindir (siyah pencerede çalışır).
 
 ## Telefondan kullanma
-`baslat.bat` uygulamayı sadece bu bilgisayarda açar (güvenlik için). Telefondan kullanmak için
 `baslat_telefon.bat` ile başlat; telefon aynı Wi-Fi'deyken `http://BILGISAYAR-IP:8501` adresini aç
 (IP'yi bilgisayarda `ipconfig` komutundaki "IPv4 Address" satırından öğren).
 Tarayıcı menüsünden "Ana ekrana ekle" dersen uygulama gibi açılır.

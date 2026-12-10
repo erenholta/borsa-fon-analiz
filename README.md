@@ -22,6 +22,7 @@ Alım-satım yapmaz; veriyi toplar, teknik göstergeleri hesaplar ve her bilgini
 
 ## Mimari
 ```
+uygulama.pyw → masaüstü başlatıcı (sunucu + Edge uygulama penceresi, kapanınca temizlik)
 app.py      → arayüz (sekme ekranları, önbellek, 30 sn yenileme)
 veri.py     → veri katmanı: kaynak seçimi, tekrar deneme, yedek kaynak, tazelik kontrolü, kaynak etiketleme
 analiz.py   → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanlı sinyal motoru
@@ -33,10 +34,11 @@ analiz.py   → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanl�
 
 **Teknolojiler:** Python · pandas · NumPy · Plotly · borsapy · yfinance · Streamlit
 
-## Çalıştırma (Windows)
+## Kurulum ve çalıştırma (Windows)
 1. Python 3.11+ kur ("Add python.exe to PATH" işaretli).
-2. `baslat.bat` → ilk açılışta izole ortam kurulur, uygulama `http://localhost:8501`'de açılır.
-3. Telefon: `baslat_telefon.bat` ile başlat, aynı Wi-Fi'den `http://BILGISAYAR-IP:8501` aç, "Ana ekrana ekle".
+2. `kur.bat` → kütüphaneler OneDrive dışına (`%LOCALAPPDATA%\BorsaFonAnaliz`) kurulur, masaüstüne simge eklenir.
+3. Masaüstündeki **Borsa ve Fon Analiz** simgesi → uygulama kendi penceresinde açılır (Edge uygulama penceresi),
+   kapatınca arka plandaki sunucu da kapanır. Telefon için: `baslat_telefon.bat`.
 
 ## Veri kaynakları
 TradingView (BIST, ~15 dk gecikmeli) · İş Yatırım (oranlar, finansal tablolar) · KAP (bildirimler) ·
