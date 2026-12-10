@@ -37,6 +37,7 @@ st.markdown("""<style>
 [data-testid="stAppDeployButton"], footer {display: none !important; visibility: hidden !important;}
 header[data-testid="stHeader"] {background: transparent; height: 0;}
 .block-container {padding-top: 1.2rem;}
+.stale-element, [data-stale="true"], .element-container[data-stale="true"] {opacity: 1 !important; transition: none !important;}
 </style>""", unsafe_allow_html=True)
 
 
@@ -463,7 +464,9 @@ def firsat_taramasi(endeks):
     return sonuc
 
 
-if sayfa == "🔎 Analiz":
+@st.fragment
+def firsat_bolumu():
+    """Ayrı parça: tarama sırasında sayfanın geri kalanı beklemez ve soluklaşmaz."""
     if st.toggle("🏆 Fırsat taraması – şu an ALINIR diyen ve bu sinyalin geçmişte en çok tuttuğu hisseler",
                  key="firsat_ac"):
         evren = st.radio("Taranacak hisseler", ["BIST 30 (hızlı)", "BIST 100 (1-2 dk sürebilir)"], horizontal=True)
@@ -488,6 +491,10 @@ if sayfa == "🔎 Analiz":
         except Exception as e:
             st.error(f"Tarama yapılamadı: {e}")
         st.divider()
+
+
+if sayfa == "🔎 Analiz":
+    firsat_yeri = st.container()  # tarama en son çalışır ama burada (üstte) görünür
     k1, k2, k3 = st.columns([1.2, 1.2, 1])
     tur = k1.selectbox("Piyasa", veri.TURLER)
     sembol = sembol_sec(tur, k2, "analiz")
@@ -674,6 +681,10 @@ if sayfa == "🔎 Analiz":
                 st.info(f"Özet hazırlanamadı: {e}")
         except Exception as e:
             st.error(f"Veri alınamadı: {e}")
+
+if sayfa == "🔎 Analiz":
+    with firsat_yeri:
+        firsat_bolumu()
 
 # ---------- Fon karşılaştırma ----------
 if sayfa == "📊 Fon Karşılaştır":
