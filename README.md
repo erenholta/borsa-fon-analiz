@@ -1,11 +1,22 @@
 # 📈 Borsa & Fon Analiz
 
+[![testler](https://github.com/erenholta/borsa-fon-analiz/actions/workflows/testler.yml/badge.svg)](https://github.com/erenholta/borsa-fon-analiz/actions/workflows/testler.yml)
+
 Borsa İstanbul hisseleri, TEFAS yatırım fonları, döviz/altın, kripto ve yurt dışı hisseler için kişisel analiz uygulaması.
 Alım-satım yapmaz; veriyi toplar, teknik göstergeleri hesaplar ve her bilginin nereden geldiğini gösterir.
 
 > A personal market-analysis app for Turkish stocks (BIST), mutual funds (TEFAS), FX/gold, crypto and global equities.
 > Live prices refreshed every 30 s, rule-based technical outlook with explanations, fund comparison, portfolio tracking,
 > price alerts, curated news with source-reliability labels, and full data-provenance on every screen.
+
+## Ekran görüntüleri
+*Görüntüler örnek veriyle alınmıştır.*
+
+| Piyasa | Analiz |
+|---|---|
+| ![Piyasa](docs/ekran/1-piyasa.png) | ![Analiz](docs/ekran/2-analiz.png) |
+| **Teknik görünüm ve gerekçeleri** | **Popüler hisseler** |
+| ![Teknik görünüm](docs/ekran/3-teknik-gorunum.png) | ![Popüler](docs/ekran/4-populer.png) |
 
 ## Özellikler
 | Sekme | Ne yapar |
@@ -27,6 +38,8 @@ app.py       → arayüz (sekmeler, önbellek, 30 sn yenileme)
 bayat.py     → önbellek (eski veriyi gösterip arka planda tazeleme)
 tefas.py     → TEFAS istemcisi
 tarama.py    → arka planda fırsat taraması
+arama.py     → Türkçe uyumlu hisse arama
+tests/       → otomatik testler
 veri.py      → veri katmanı: kaynak seçimi, tekrar deneme, yedek kaynak, tazelik kontrolü, kaynak etiketleme
 analiz.py    → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanlı sinyal motoru
 ```
@@ -43,6 +56,15 @@ analiz.py    → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanl
 1. Python 3.11+ kur ("Add python.exe to PATH" işaretli).
 2. `kur.bat` → kütüphaneler OneDrive dışına (`%LOCALAPPDATA%\BorsaFonAnaliz`) kurulur, masaüstüne simge eklenir.
 3. Masaüstündeki Borsa ve Fon Analiz simgesiyle açılır (Edge uygulama penceresi). Pencere kapanınca sunucu da kapanır. Telefon için: `baslat_telefon.bat`.
+
+## Testler
+`pytest` ile 32 otomatik test: gösterge hesapları (RSI, hareketli ortalama), sinyal kuralları, Türkçe hisse arama,
+önbellek davranışı, TEFAS istemcisi ve güvenlik kontrolleri. GitHub Actions her yüklemede testleri çalıştırır.
+
+```
+pip install -r requirements.txt pytest
+pytest -q
+```
 
 ## Veri kaynakları
 TradingView (BIST, ~15 dk gecikmeli) · İş Yatırım (oranlar, finansal tablolar) · KAP (bildirimler) ·
