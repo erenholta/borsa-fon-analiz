@@ -1,7 +1,5 @@
 # 📈 Borsa & Fon Analiz
 
-[![testler](https://github.com/erenholta/borsa-fon-analiz/actions/workflows/testler.yml/badge.svg)](https://github.com/erenholta/borsa-fon-analiz/actions/workflows/testler.yml)
-
 Borsa İstanbul hisseleri, TEFAS yatırım fonları, döviz/altın, kripto ve yurt dışı hisseler için kişisel analiz uygulaması.
 Alım-satım yapmaz; veriyi toplar, teknik göstergeleri hesaplar ve her bilginin nereden geldiğini gösterir.
 
@@ -59,7 +57,7 @@ analiz.py    → göstergeler (SMA, RSI-Wilder, MACD, Bollinger) ve kural tabanl
 
 ## Testler
 `pytest` ile 32 otomatik test: gösterge hesapları (RSI, hareketli ortalama), sinyal kuralları, Türkçe hisse arama,
-önbellek davranışı, TEFAS istemcisi ve güvenlik kontrolleri. GitHub Actions her yüklemede testleri çalıştırır.
+önbellek davranışı, TEFAS istemcisi ve güvenlik kontrolleri.
 
 ```
 pip install -r requirements.txt pytest
